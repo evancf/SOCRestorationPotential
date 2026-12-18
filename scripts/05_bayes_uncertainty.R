@@ -115,7 +115,10 @@ load_scaled_agg <- function(varname,
   cen <- sc_df[varname, "center"]
   sc  <- sc_df[varname, "scale"]
   r1  <- (r0 - cen) / sc
-  r2  <- aggregate(r1, fact = agg_fact, fun = mean, na.rm = TRUE)
+  # Inputs that aggregation would make much coarser than the target grid (the 10' CMIP6
+  # climate) are only resampled
+  r2  <- if (!is.null(snap_to) && res(r1)[1] * agg_fact > 2 * res(snap_to)[1]) r1 else
+    aggregate(r1, fact = agg_fact, fun = mean, na.rm = TRUE)
   if (!is.null(snap_to)) r2 <- resample(r2, snap_to, method = "bilinear")
   writeRaster(r2, filename = outfile, overwrite = TRUE)
   return(r2)
@@ -186,7 +189,7 @@ message("Pre-caching complete.")
 # All (b_samp, climate_scenario) pairs that don't yet have output.
 # Restartable: already-completed stock_map_<b_samp> directories are skipped.
 
-all_samples <- seq(1, nrow(mod_samp_df), by = 10)
+all_samples <- seq(1, nrow(mod_samp_df), by = 40)
 
 jobs <- expand.grid(
   b_samp           = all_samples,
@@ -321,8 +324,8 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
       
       nitrogen <- load_scaled_agg_cached("nitrogen", sg_intervals[i], indir = soilgrids_dir)
       
-      # Init rast component
-      rast_component_init_crop <- bsm["beta_init_intercept[1]"] +
+      # Init rast component (intercepts at the mean level over site and study offsets)
+      rast_component_init_crop <- bsm["beta_init_intercept_marg[1]"] +
         
         bsm["beta_init_clay[1]"] * clay + 
         
@@ -343,7 +346,7 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
       gc()
       
       
-      rast_component_init_pasture <- bsm["beta_init_intercept[2]"] +
+      rast_component_init_pasture <- bsm["beta_init_intercept_marg[2]"] +
         
         bsm["beta_init_clay[2]"] * clay + 
         
@@ -461,7 +464,7 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
       gc()
       
       # Max
-      rast_component_max <- bsm["beta_max_intercept"] +
+      rast_component_max <- bsm["beta_max_intercept_marg"] +
         bsm["beta_max_clay"] * clay +
         
         bsm["beta_max_nitrogen"] * nitrogen +
@@ -486,6 +489,9 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
   
   time1 <- Sys.time()
   if(redo_rasts){
+    # Per-pixel change in the reference depth slope below 30 cm (varies with MAT and MAP)
+    deep_crop <- subst(bsm["beta_init_depth_deep[1]"] + bsm["beta_init_depth_deep_mat"] * mat + bsm["beta_init_depth_deep_map"] * map, c(NA, -Inf, Inf), 0)
+    deep_pasture <- subst(bsm["beta_init_depth_deep[2]"] + bsm["beta_init_depth_deep_mat"] * mat + bsm["beta_init_depth_deep_map"] * map, c(NA, -Inf, Inf), 0)
     for(yr in time_points){
       print(paste("starting on year", yr, "at", Sys.time()))
       for(i in 1:length(sg_intervals)){
@@ -538,19 +544,19 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
         # Read in rast_component_init_crop_filename
         rast_component_init_crop <- rast(rast_component_init_crop_filename)
         # Define a function to integrate over with respect to depth (x) for cropland
-        depth_func_init_crop <- function(x, init_crop_rast) {
-          return(exp(bsm["beta_init_depth[1]"] * ((log(x) - sc_df["depth", "center"]) / sc_df["depth", "scale"]) + init_crop_rast))
+        depth_func_init_crop <- function(x, init_crop_rast, deep_rast) {
+          return(exp(bsm["beta_init_depth[1]"] * ((log(x) - sc_df["depth", "center"]) / sc_df["depth", "scale"]) + init_crop_rast + deep_rast * pmax(0, log(x / 30) / sc_df["depth", "scale"])))
         }
         # This wont work with any NAs, so just replace them with zero for now, and
         # later, we will put the NAs back in.
         na_inds <- is.na(rast_component_init_crop) | is.infinite(rast_component_init_crop)
         rast_component_init_crop[na_inds] <- 0
-        crop_stock <- app(rast_component_init_crop, 
-                          fun = function(pixel_value) {
+        crop_stock <- lapp(c(rast_component_init_crop, deep_crop), 
+                          fun = function(init_crop_rast, deep_rast) {
                             pracma::quadv(depth_func_init_crop, 
                                           a = sg_interval_lo[i], 
                                           b = sg_interval_hi[i], 
-                                          init_crop_rast = pixel_value)$Q})
+                                          init_crop_rast = init_crop_rast, deep_rast = deep_rast)$Q})
         crop_stock[na_inds] <- NA
         writeRaster(crop_stock, 
                     filename = gsub("rast_component", "stock_map", 
@@ -561,17 +567,17 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
         # Read in rast_component_init_pasture_filename
         rast_component_init_pasture <- rast(rast_component_init_pasture_filename)
         # Define a function to integrate over with respect to depth (x) for pastureland
-        depth_func_init_pasture <- function(x, init_pasture_rast) {
-          return(exp(bsm["beta_init_depth[2]"] * ((log(x) - sc_df["depth", "center"]) / sc_df["depth", "scale"]) + init_pasture_rast))
+        depth_func_init_pasture <- function(x, init_pasture_rast, deep_rast) {
+          return(exp(bsm["beta_init_depth[2]"] * ((log(x) - sc_df["depth", "center"]) / sc_df["depth", "scale"]) + init_pasture_rast + deep_rast * pmax(0, log(x / 30) / sc_df["depth", "scale"])))
         }
         na_inds_pasture <- is.na(rast_component_init_pasture) | is.infinite(rast_component_init_pasture)
         rast_component_init_pasture[na_inds_pasture] <- 0
-        pasture_stock <- app(rast_component_init_pasture, 
-                             fun = function(pixel_value) {
+        pasture_stock <- lapp(c(rast_component_init_pasture, deep_pasture), 
+                             fun = function(init_pasture_rast, deep_rast) {
                                pracma::quadv(depth_func_init_pasture, 
                                              a = sg_interval_lo[i], 
                                              b = sg_interval_hi[i], 
-                                             init_pasture_rast = pixel_value)$Q})
+                                             init_pasture_rast = init_pasture_rast, deep_rast = deep_rast)$Q})
         pasture_stock[na_inds_pasture] <- NA
         writeRaster(pasture_stock, 
                     filename = gsub("rast_component", "stock_map", 
@@ -605,12 +611,13 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
         # When there are multiple rasters used together, need to format the integration
         # in a somewhat different way.
         
-        compute_stock_func <- function(init_rast, r_rast, max_rast, final_type_num) {
+        compute_stock_func <- function(init_rast, r_rast, max_rast, deep_rast, final_type_num) {
           
           pracma::quadv(function(x, 
                                  init_rast = init_rast,
                                  r_rast = r_rast,
                                  max_rast = max_rast,
+                                 deep_rast = deep_rast,
                                  final_type_num = final_type_num){
             
             # First deal with indexing used for the init, r_val, and m_val
@@ -626,7 +633,7 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
             
             depth_val <- ((log(x) - sc_df["depth", "center"]) / sc_df["depth", "scale"])
             
-            init_val <- bsm[init_string] * depth_val + init_rast
+            init_val <- bsm[init_string] * depth_val + init_rast + deep_rast * pmax(0, log(x / 30) / sc_df["depth", "scale"])
             
             r_val <- bsm[r_string] * depth_val + r_rast
             
@@ -646,6 +653,7 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
           init_rast = init_rast,
           r_rast = r_rast,
           max_rast = max_rast,
+          deep_rast = deep_rast,
           final_type_num = final_type_num)$Q
           
         }
@@ -658,7 +666,8 @@ run_one_job <- function(b_samp, climate_scenario, agg_fact,
           
           rast_final_type <- rast(init_filename) %>% 
             c(rast(final_type_filenames[j])) %>% 
-            c(rast(rast_component_max_filename))
+            c(rast(rast_component_max_filename)) %>% 
+            c(if (j < 5) deep_crop else deep_pasture)
           
           # Mask out any NA or Inf values across all three layers before integration
           na_inds_j <- is.na(rast_final_type[[1]]) | is.infinite(rast_final_type[[1]]) |

@@ -136,7 +136,8 @@ message("  (c) !som_converted     : ",
 # =============================================================================
 # SECTION 2 — SPATIAL DISTRIBUTION FIGURE
 # =============================================================================
-# Map of study sites and latitudinal density plots by land-use category.
+# Map of study sites, SOC change with age in the raw data, and the environmental
+# coverage of the field sites.
 # c_sf_short is built from c_dat (which already has LAT, LONG, lu_start,
 # lu_end, MGMT from 01_soc_data_preparation.R) rather than from a spatial
 # extraction object.
@@ -229,7 +230,7 @@ p0 <- ggplot() +
   scale_size_continuous(
     name   = "Plots per cell",
     trans  = "log10",
-    range  = c(0.7, 1.5) #
+    range  = c(0.5, 1.1)
   ) +
   
   coord_sf(expand = FALSE) +
@@ -242,88 +243,36 @@ p0 <- ggplot() +
     legend.position = "none"
   )
 
-dens_cols <- c(
-  "#d95f02",
-  "#7570b3",
-  "#1b9e77",
-  "#e7298a",
-  "#66a61e",
-  "#e6ab02")
-
-p1 <- ggplot(c_sf_short, aes(x = abs_lat, fill = lu_start, color = lu_start)) +
-  geom_density(alpha = 0.5) +
-  scale_x_continuous(breaks = c(0, 30, 60)) +
-  scale_y_continuous(breaks = c(0, 0.025, 0.05), limits = c(0, 0.07)) +
-  scale_fill_manual(
-    name = "Agricultural\nland use",
-    values = c("C" = dens_cols[1], "P" = dens_cols[2]),  # Adjust colors as needed
-    labels = c("C" = "Cropland", "P" = "Pasture")
-  ) +
-  scale_color_manual(
-    name = "Agricultural\nland use",
-    values = c("C" = dens_cols[1], "P" = dens_cols[2]),  # Ensure colors match fill
-    labels = c("C" = "Cropland", "P" = "Pasture")
-  ) +
-  labs(
-    x = "",
-    y = "Site\ndensity"
-  ) +
-  theme_minimal() +
-  theme(
-    panel.grid.major = element_blank(),  # Remove major grid lines
-    panel.grid.minor = element_blank()  # Remove minor grid lines
-  )
-
-
-
-p2 <- ggplot(c_sf_short, aes(x = abs_lat, fill = lu_end, color = lu_end)) +
-  geom_density(alpha = 0.5) +
-  scale_x_continuous(breaks = c(0, 30, 60)) +
-  scale_y_continuous(breaks = c(0, 0.025, 0.05), limits = c(0, 0.07)) +
-  
-  scale_fill_manual(
-    name = "Restored\nlandcover", 
-    values = c("F" = dens_cols[3], "O" = dens_cols[4]),  # Adjust colors as needed
-    labels = c("F" = "Forest", "O" = "Open")
-  ) +
-  scale_color_manual(
-    name = "Restored\nlandcover", 
-    values = c("F" = dens_cols[3], "O" = dens_cols[4]),  # Adjust colors as needed
-    labels = c("F" = "Forest", "O" = "Open")
-  ) +
-  labs(
-    x = "",
-    y = "Site\ndensity"
-  ) +
-  theme_minimal() +
-  theme(
-    panel.grid.major = element_blank(),  # Remove major grid lines
-    panel.grid.minor = element_blank()  # Remove minor grid lines
-  )
-
-p3 <- ggplot(c_sf_short, aes(x = abs_lat, fill = MGMT, color = MGMT)) +
-  geom_density(alpha = 0.5) +
-  scale_x_continuous(breaks = c(0, 30, 60)) +
-  scale_y_continuous(breaks = c(0, 0.025, 0.05), limits = c(0, 0.07)) +
-  scale_fill_manual(
-    name = "Restoration\nstrategy", 
-    values = c("N" = dens_cols[5], "A" = dens_cols[6]),  # Adjust colors as needed
-    labels = c("N" = "Natural", "A" = "Active")
-  ) +
-  scale_color_manual(
-    name = "Restoration\nstrategy",
-    values = c("N" = dens_cols[5], "A" = dens_cols[6]),  # Adjust colors as needed
-    labels = c("N" = "Natural", "A" = "Active")
-  ) +
-  labs(
-    x = "Absolute Latitude",
-    y = "Site\ndensity"
-  ) +
-  theme_minimal() +
-  theme(
-    panel.grid.major = element_blank(),  # Remove major grid lines
-    panel.grid.minor = element_blank()  # Remove minor grid lines
-  )
+# Environmental coverage of the field sites (C-F): distribution of each covariate over
+# global cropland and pasture (grey) and at the cropland and pasture field sites (lines).
+# The curves are written by 03a_env_representativeness.R, which is run here if they are missing.
+cov_file <- "./data_output/env_coverage_curves.rds"
+if (!file.exists(cov_file)) system2("Rscript", "./scripts/03a_env_representativeness.R")
+cov_curves <- readRDS(cov_file)
+cov_lab <- c(mat = "Temperature (°C)", map = "Precipitation (mm)",
+             clay = "Clay (g/kg)", nitrogen = "Soil nitrogen (g/kg)")
+cov_panel <- function(v) {
+  d <- cov_curves[cov_curves$variable == v, ]
+  if (v == "nitrogen") d$x <- d$x / 1000   # mg/kg to g/kg
+  ggplot(d, aes(x)) +
+    geom_area(aes(y = farmland), fill = "grey80") +
+    geom_line(aes(y = cropland_sites), colour = "#d95f02", linewidth = 0.5) +
+    geom_line(aes(y = pasture_sites), colour = "#7570b3", linewidth = 0.5) +
+    scale_x_continuous(expand = c(0, 0)) +
+    scale_y_continuous(expand = expansion(c(0, 0.05))) +
+    labs(x = cov_lab[[v]]) +
+    theme_classic(base_size = 7) +
+    theme(axis.text.y = element_blank(), axis.ticks.y = element_blank(), axis.line.y = element_blank(),
+          axis.title.y = element_blank(), axis.title.x = element_text(margin = margin(t = 1)),
+          axis.text.x = element_text(size = 6, colour = "grey30"), plot.margin = margin(2, 4, 2, 2))
+}
+p_cov <- lapply(names(cov_lab), cov_panel)
+p_cov_key <- ggplot() + xlim(0, 10) + ylim(0.2, 3.3) + theme_void() +
+  annotate("rect", xmin = 0.2, xmax = 1.6, ymin = 2.55, ymax = 3.05, fill = "grey80") +
+  annotate("segment", x = 0.2, xend = 1.6, y = c(1.8, 0.8), yend = c(1.8, 0.8),
+           colour = c("#d95f02", "#7570b3"), linewidth = 0.5) +
+  annotate("text", x = 2, y = c(2.8, 1.8, 0.8), hjust = 0, size = 2.1,
+           label = c("Global farmland", "Cropland sites", "Pasture sites"))
 
 # Now get a scatter plot of raw data
 ipak(c("zoo", "boot")) # for rollapply and boot()
@@ -374,7 +323,7 @@ p4 <- ggplot() +
     ),
     alpha = 0.3,
     stroke = F,
-    size = 2,
+    size = 1,
     show.legend = FALSE
   ) +
   
@@ -382,12 +331,12 @@ p4 <- ggplot() +
   geom_line(
     data = data.frame(AGE = age_pasture, mean = pasture_mean, Group = "Pasture"),
     aes(x = AGE, y = mean, color = Group),
-    size = 1
+    linewidth = 0.6
   ) +
   geom_line(
     data = data.frame(AGE = age_crop, mean = crop_mean, Group = "Cropland"),
     aes(x = AGE, y = mean, color = Group),
-    size = 1
+    linewidth = 0.6
   ) +
   
   
@@ -413,39 +362,17 @@ p4 <- ggplot() +
     x = "Years since restoration",
     y = "Percent change in SOC\n(Restored vs agriculture)"
   ) +
-  theme_classic() +
+  theme_classic(base_size = 7) +
   theme(
     legend.position = c(0.99, 0.01),
     legend.justification = c(1, 0),
     legend.direction = "vertical",
-    legend.key.size = unit(0.4, "cm"),
-    legend.text = element_text(size = 10)
+    legend.key.size = unit(0.3, "cm"),
+    legend.text = element_text(size = 6)
   )
 
 
 ipak("patchwork")
-# Some very detailed tweaking
-p1 <- p1 + 
-  theme(
-    legend.key.size   = unit(0.5, "cm"),  # overall key size
-    legend.key.height = unit(0.3, "cm"),  # optional fine control
-    legend.key.width  = unit(0.3, "cm")
-  )
-
-p2 <- p2 + 
-  theme(
-    legend.key.size   = unit(0.5, "cm"),  # overall key size
-    legend.key.height = unit(0.3, "cm"),  # optional fine control
-    legend.key.width  = unit(0.3, "cm")
-  )
-
-p3 <- p3 + 
-  theme(
-    legend.key.size   = unit(0.5, "cm"),  # overall key size
-    legend.key.height = unit(0.3, "cm"),  # optional fine control
-    legend.key.width  = unit(0.3, "cm")
-  )
-
 p4a <- p4 +
   theme(
     plot.margin = margin(0, 0.5, 0, 0, "cm")
@@ -454,9 +381,7 @@ p4a <- p4 +
 
 p0  <- p0  + labs(tag = "A") + theme(plot.tag.position = c(0, 1))
 p4a <- p4a + labs(tag = "B") + theme(plot.tag.position = c(-0.0375, 1))
-p1  <- p1  + labs(tag = "C") + theme(plot.tag.position = c(0, 1))
-p2  <- p2  + labs(tag = "D") + theme(plot.tag.position = c(0, 1))
-p3  <- p3  + labs(tag = "E") + theme(plot.tag.position = c(0, 1))
+p_cov <- Map(function(p, tg) p + labs(tag = tg) + theme(plot.tag.position = c(0, 1)), p_cov, c("C", "D", "E", "F"))
 
 
 # Misc additional tweaks
@@ -479,10 +404,10 @@ p3  <- p3  + labs(tag = "E") + theme(plot.tag.position = c(0, 1))
 ipak("cowplot")
 
 p0a <- p0 +
-  annotate("point", x = -162, y = -20, size = 0.7, shape = 15, color = "grey") +
-  annotate("text",  x = -156, y = -20, label = "1 site", hjust = 0, size = 3) +
-  annotate("point", x = -162, y = -35, size = 1.51, shape = 15, color = "grey") +
-  annotate("text",  x = -156, y = -35, label = "50 sites", hjust = 0, size = 3)
+  annotate("point", x = -162, y = -20, size = 0.5, shape = 15, color = "grey") +
+  annotate("text",  x = -156, y = -20, label = "1 site", hjust = 0, size = 2.1) +
+  annotate("point", x = -162, y = -35, size = 1.1, shape = 15, color = "grey") +
+  annotate("text",  x = -156, y = -35, label = "50 sites", hjust = 0, size = 2.1)
 
 # # This is a histogram of chronosequence lengths, but it's really
 # # busy here.
@@ -534,23 +459,24 @@ left_col <- (top_row / bottom_row) +
     widths  = c(1, 0)      # bottom row: spacer is 0.1 of p4a’s width
   )
 
-# right column as before
-right_col <- (p1 / p2 / p3)
+# right column: key and coverage panels
+right_col <- wrap_plots(c(list(p_cov_key), p_cov), ncol = 1, heights = c(0.7, 1, 1, 1, 1))
 
 # combine left & right
 combined_plot <- (left_col | right_col) + 
-  plot_layout(widths = c(6,1))
+  plot_layout(widths = c(5, 1.25)) &
+  theme(plot.tag = element_text(size = 8, face = "bold"))
 
 
 png("./figures/spatial_distribution.png",
-    width  = 6.5, height = 4,
-    unit   = "in", res = 440)
-combined_plot
+    width  = 120, height = 82,   # Nature 1.5 column
+    unit   = "mm", res = 600)
+print(combined_plot)
 dev.off()
 
-pdf("./figures/spatial_distribution.pdf",
-    width  = 6.5, height = 4)
-combined_plot
+cairo_pdf("./figures/spatial_distribution.pdf",
+    width  = 120 / 25.4, height = 82 / 25.4)
+print(combined_plot)
 dev.off()
 
 
@@ -598,26 +524,30 @@ if (n_dropped > 0) {
 # First, develop a comparison ID. This enables direct comparisons between
 # the cropland and abandoned sites 
 c_dat$init_id <- c_dat %>% 
-  dplyr::select(coord_id, depth_avg, Authors, Year) %>% 
+  dplyr::select(coord_id, depth_avg, Authors, Year, lu_start) %>% 
   apply(1, function(x) paste(x, collapse = "")) %>% 
   as.factor() %>% 
   as.numeric()
 
 # Next, get an identifier representing the combination of coordinates, study,
-# depth, age, and end land use. This is for when there are multiple observations of 
+# depth, age, and start and end land use. This is for when there are multiple observations of 
 # abandoned carbon or multiple types of end land use.
 c_dat$final_id <- c_dat %>% 
-  dplyr::select(coord_id, depth_avg, Authors, Year, AGE, lu_end, MGMT) %>% 
+  dplyr::select(coord_id, depth_avg, Authors, Year, lu_start, AGE, lu_end, MGMT) %>% 
   apply(1, function(x) paste(x, collapse = "")) %>% 
   as.factor() %>% 
   as.numeric()
 
 # Third, get an identifier for the title
 c_dat <- c_dat %>% 
-  mutate(title_id = as.numeric(as.factor(Title)))
+  mutate(title_id = as.numeric(as.factor(coalesce(Title, Authors))))
 
 # To make the factor levels easier for jags, will sort by final_id
 c_dat <- c_dat[order(c_dat$final_id),]
+# Rows repeating a whole comparison (same reference and restored values) are separate plots
+# with equal values; pair_copy keeps them apart
+c_dat <- c_dat %>% group_by(final_id, across(starts_with("Ctrl")), across(starts_with("Aban"))) %>%
+  mutate(pair_copy = row_number()) %>% ungroup() %>% as.data.frame()
 
 # Make a dataframe just for the cropland records
 init_dat <- c_dat %>% 
@@ -632,8 +562,9 @@ init_dat <- c_dat %>%
                 #-lu_end,
                 -final_id)
 
-# Only want the unique data values
-init_dat <- init_dat[!duplicated(init_dat %>% dplyr::select(-Profile_ID, -lu_end, -lu_start)),]
+# Only want the unique data values (one row per measurement: pair-level columns such as LUC, MGMT,
+# notes and the BD gap-fill flag differ between copies of a shared one)
+init_dat <- init_dat[!duplicated(init_dat %>% dplyr::select(init_id, starts_with("Ctrl"))),]
 dim(init_dat)
 
 # Rename to init profile ID and re-factor them
@@ -652,7 +583,7 @@ final_dat <- c_dat %>%
                 -obs
   )
 
-final_dat <- final_dat[!duplicated(final_dat %>% dplyr::select(-Profile_ID)),]
+final_dat <- final_dat[!duplicated(final_dat %>% dplyr::select(final_id, starts_with("Aban"), pair_copy)),]
 dim(final_dat)
 
 # Rename to final profile ID and re-factor the them
@@ -671,7 +602,7 @@ init_covars <- init_dat %>%
                 clay, 
                 nitrogen, 
                 irrigation,
-                title_id, 
+                title_id, coord_id, 
                 lu_start, lu_end) %>% 
   group_by(init_id)  %>% 
   summarize(across(.cols = where(is.numeric),.fns = mean),
@@ -713,6 +644,7 @@ jags_data <- list(
   
   # Covariates for the initial data
   init_depth = (log(init_covars$depth_avg) - sc_df["depth", "center"]) / sc_df["depth", "scale"],
+  init_depth_deep = pmax(0, log(init_covars$depth_avg / 30) / sc_df["depth", "scale"]),
   init_age = rep(0, nrow(init_covars)), 
   
   init_map = (log(init_covars$MAP) - sc_df["map", "center"]) / sc_df["map", "scale"],
@@ -780,6 +712,7 @@ jags_data <- list(
   final_profile_id = final_dat$final_profile_id,
   
   final_coord = as.numeric(as.factor(final_covars$coord_id)),
+  init_coord = as.numeric(factor(init_covars$coord_id, levels = levels(as.factor(final_covars$coord_id)))),
   
   # Indexing
   n_init_obs = nrow(init_dat),
@@ -912,19 +845,16 @@ cat("
   #
   # The true log SOC density at reference sites is modeled as a linear function
   # of environmental covariates (depth, climate, soil properties, irrigation),
-  # with separate coefficients for cropland [1] and pasture [2].
+  # with separate coefficients for cropland [1] and pasture [2].  Below 30 cm
+  # the depth slope changes by an amount that varies with MAT and MAP.
   #
-  # Note on study-level measurement bias: a study-level random effect on
-  # c_init_true is not included.  The model cannot distinguish genuine
-  # between-study differences in SOC from systematic analytical offsets
-  # (e.g. loss-on-ignition vs. dry combustion, or bulk density estimation
-  # method), making such an effect non-identifiable jointly with the recovery
-  # trajectory.  The dominant form of inter-study measurement inconsistency
-  # tends to be multiplicative on the raw SOC scale (additive on the log
-  # scale).  Because the recovery trajectory models the ratio of restored to
-  # reference carbon, multiplicative biases affect both the starting point
-  # and the asymptote equally and largely cancel, so the model is reasonably
-  # robust to this class of inconsistency without an explicit random effect.
+  # Site and study offsets: profiles from the same location share a site
+  # offset (u) and records from the same study share a study offset (v_study).
+  # Both enter on the log scale for the reference carbon and C_max alike, so
+  # multiplicative differences between sites or studies (including analytical
+  # differences such as loss-on-ignition vs. dry combustion, or bulk density
+  # estimation method) shift the whole trajectory without changing the ratio
+  # of restored to reference carbon.
   # ---------------------------------------------------------------------------
   
   for(i in 1:n_init_id){
@@ -942,7 +872,12 @@ cat("
       
       beta_init_map[init_lu_start[i]] * init_map[i] + 
       
-      beta_init_mat[init_lu_start[i]] * init_mat[i]
+      beta_init_mat[init_lu_start[i]] * init_mat[i] +
+      beta_init_depth_deep[init_lu_start[i]] * init_depth_deep[i] +
+      beta_init_depth_deep_mat * init_depth_deep[i] * init_mat[i] +
+      beta_init_depth_deep_map * init_depth_deep[i] * init_map[i] +
+      u[init_coord[i]] +
+      v_study[init_title[i]]
     
   }
   
@@ -965,12 +900,7 @@ cat("
   # All quantities are on the log scale; exp() transforms back to the raw scale
   # for the nonlinear arithmetic before log() returns to the log scale.
   #
-  # r_val includes a coordinate-level random effect (rand_coord) to account
-  # for the non-independence of multiple profiles measured at the same
-  # geographic location.  A coordinate-level grouping is used rather than a
-  # study-level grouping because spatial proximity is the primary source of
-  # within-study clustering, and many studies contribute only one or two
-  # coordinates, leaving a study-level variance component poorly identified.
+  # c_max includes the site (u) and study (v_study) offsets described above.
   # ---------------------------------------------------------------------------
   
   for(i in 1:n_final_id){
@@ -985,8 +915,7 @@ cat("
       beta_r_nitrogen[final_lu_start[i]] * final_nitrogen[i] +
       beta_r_map_mat[final_lu_start[i]] * final_map[i] * final_mat[i] +
       beta_r_map[final_lu_start[i]] * final_map[i] +
-      beta_r_mat[final_lu_start[i]] * final_mat[i] +
-      rand_coord[final_coord[i]]
+      beta_r_mat[final_lu_start[i]] * final_mat[i]
     
     c_max[i] <- beta_max_intercept + 
       beta_max_depth * final_depth[i] +
@@ -994,7 +923,9 @@ cat("
       beta_max_nitrogen * final_nitrogen[i] +
       beta_max_map_mat * final_map[i] * final_mat[i] +
       beta_max_map * final_map[i] +
-      beta_max_mat * final_mat[i]
+      beta_max_mat * final_mat[i] +
+      u[final_coord[i]] +
+      v_study[final_title[i]]
     
   }
   
@@ -1027,6 +958,13 @@ cat("
   beta_init_map[2]       ~ dnorm(prior_pasture_map,       prior_tau_pasture_map)
   beta_init_mat[2]       ~ dnorm(prior_pasture_mat,       prior_tau_pasture_mat)
   
+  # Change in the reference depth slope below 30 cm, by land use and with MAT and MAP
+  for(i in 1:2){
+    beta_init_depth_deep[i] ~ dnorm(0, 1)
+  }
+  beta_init_depth_deep_mat ~ dnorm(0, 1)
+  beta_init_depth_deep_map ~ dnorm(0, 1)
+  
   # Irrigation effect: hierarchical across land use classes
   for(i in lu_start_vals){
     beta_init_irrigation[i] ~ dnorm(beta_mean_init_irrigation, tau_mean_init_irrigation)
@@ -1035,18 +973,18 @@ cat("
   
   # ---------------------------------------------------------------------------
   # Recovery rate (r) covariate coefficients
-  # Weakly informative independent priors (precision = 0.25, i.e. SD ~ 2) per
-  # land use start class. A hypervariance structure across land use classes was
-  # explored but found to be non-identifiable; independent priors are used instead.
+  # Weakly informative independent priors per land use start class: precision 4
+  # (SD 0.5) on the soil and climate slopes, 0.25 (SD 2) on depth. A shared
+  # variance across land use classes is not identifiable with these data.
   # ---------------------------------------------------------------------------
   
   for(i in 1:2){
     beta_r_depth[i]    ~ dnorm(0, 0.25)
-    beta_r_clay[i]     ~ dnorm(0, 0.25)
-    beta_r_nitrogen[i] ~ dnorm(0, 0.25)
-    beta_r_map_mat[i]  ~ dnorm(0, 0.25)
-    beta_r_map[i]      ~ dnorm(0, 0.25)
-    beta_r_mat[i]      ~ dnorm(0, 0.25)
+    beta_r_clay[i]     ~ dnorm(0, 4)
+    beta_r_nitrogen[i] ~ dnorm(0, 4)
+    beta_r_map_mat[i]  ~ dnorm(0, 4)
+    beta_r_map[i]      ~ dnorm(0, 4)
+    beta_r_mat[i]      ~ dnorm(0, 4)
   }
   
   
@@ -1056,8 +994,8 @@ cat("
   # (cropland/pasture), ending land cover (forest/open), and management strategy
   # (active/natural). Intercepts are drawn from a common hyperprior to enable
   # partial pooling across transition types.
-  # Shape parameter m is given a tight prior around 1.1, reflecting approximately
-  # sigmoidal recovery consistent with prior literature.
+  # m_val is the log of the shape exponent: its prior (mean 1.1, SD 0.45) puts the
+  # exponent at a median of 3 (central 95% 1.25-7.2), as used for aboveground regrowth.
   # ---------------------------------------------------------------------------
   
   for(i in type_vals){
@@ -1073,9 +1011,7 @@ cat("
   # ---------------------------------------------------------------------------
   # Maximum SOC (C_max) coefficients
   # Informative priors from Sanderman et al. 2017 PNAS, representing natural
-  # (pre-disturbance) SOC as a function of environment. Sign constraints on MAP
-  # (positive) and MAT (negative) are applied via truncation to enforce
-  # ecologically expected directions for the maximum attainable SOC.
+  # (pre-disturbance) SOC as a function of environment.
   # ---------------------------------------------------------------------------
   
   beta_max_intercept ~ dnorm(prior_max_intercept, prior_tau_max_intercept)
@@ -1083,8 +1019,8 @@ cat("
   beta_max_clay      ~ dnorm(prior_max_clay,      prior_tau_max_clay)
   beta_max_nitrogen  ~ dnorm(prior_max_nitrogen,  prior_tau_max_nitrogen)
   beta_max_map_mat   ~ dnorm(prior_max_map_mat,   prior_tau_max_map_mat)
-  beta_max_map       ~ dnorm(prior_max_map,       prior_tau_max_map)T(0, )
-  beta_max_mat       ~ dnorm(prior_max_mat,       prior_tau_max_mat)T(, 0)
+  beta_max_map       ~ dnorm(prior_max_map,       prior_tau_max_map)
+  beta_max_mat       ~ dnorm(prior_max_mat,       prior_tau_max_mat)
   
   
   # ---------------------------------------------------------------------------
@@ -1097,20 +1033,29 @@ cat("
   
   
   # ---------------------------------------------------------------------------
-  # Coordinate-level random effect on recovery rate (rand_coord)
+  # Site (u) and study (v_study) offsets on reference carbon and C_max
   #
-  # Captures non-independence among profiles measured at the same geographic
-  # location.  Applied to r_val (the recovery rate) only; applying it to
-  # c_max or c_init_true creates identifiability conflicts with those
-  # parameters.  A sum-to-zero constraint is imposed for identifiability.
+  # Crossed: one offset per geographic coordinate, shared by all profiles and
+  # depths measured there, and one per study.  Non-centred parameterisation
+  # with half-normal priors (SD 0.4, precision 6.25) on site_sd and study_sd.
   # ---------------------------------------------------------------------------
   
-  for(i in 1:(n_coord-1)){
-    rand_coord[i] ~ dnorm(0, tau_coord)
+  for(i in 1:n_coord){
+    u_raw[i] ~ dnorm(0, 1)
+    u[i] <- site_sd * u_raw[i]
   }
-  rand_coord[n_coord] <- -sum(rand_coord[1:(n_coord-1)])
-  tau_coord <- pow(coord_sd, -2)
-  coord_sd ~ dunif(0, 5)
+  site_sd ~ dnorm(0, 6.25)T(0, )
+  for(i in 1:n_title){
+    v_raw[i] ~ dnorm(0, 1)
+    v_study[i] <- study_sd * v_raw[i]
+  }
+  study_sd ~ dnorm(0, 6.25)T(0, )
+  # Intercepts at the mean level over the site and study offsets, used for
+  # predictions: E[exp(u + v_study)] = exp((site_sd^2 + study_sd^2) / 2)
+  for(k in 1:2){
+    beta_init_intercept_marg[k] <- beta_init_intercept[k] + (pow(site_sd, 2) + pow(study_sd, 2)) / 2
+  }
+  beta_max_intercept_marg <- beta_max_intercept + (pow(site_sd, 2) + pow(study_sd, 2)) / 2
   
   
   # ---------------------------------------------------------------------------
@@ -1126,41 +1071,6 @@ cat("
     c_final_sd[i]  ~ dunif(0, 5)
   }
   
-  
-  # ---------------------------------------------------------------------------
-  # Derived quantities: random-effect-free predictions
-  #
-  # These quantities reproduce the recovery trajectory with the coordinate-level
-  # random effect on r removed, yielding predictions that reflect only the
-  # fixed-effect environmental and land-use structure. Used for inference on
-  # population-average trajectories and for generating predictions at new
-  # locations.
-  # ---------------------------------------------------------------------------
-  
-  for(i in 1:n_final_id){
-    
-    c_final_norand[i] <- log(exp(c_init_true[init_compare_id[i]]) + 
-                               (exp(c_max_norand[i]) - exp(c_init_true[init_compare_id[i]])) * 
-                               (1 - exp(-final_age[i] / exp(r_val_norand[i]))) ^ exp(m_val[final_type[i]]))
-    
-    r_val_norand[i] <- beta_r_intercept[final_type[i]] +
-      beta_r_depth[final_lu_start[i]] * final_depth[i] +
-      beta_r_clay[final_lu_start[i]] * final_clay[i] +
-      beta_r_nitrogen[final_lu_start[i]] * final_nitrogen[i] +
-      beta_r_map_mat[final_lu_start[i]] * final_map[i] * final_mat[i] +
-      beta_r_map[final_lu_start[i]] * final_map[i] +
-      beta_r_mat[final_lu_start[i]] * final_mat[i]
-    
-    c_max_norand[i] <- beta_max_intercept +
-      beta_max_depth * final_depth[i] +
-      beta_max_clay * final_clay[i] +
-      beta_max_nitrogen * final_nitrogen[i] +
-      beta_max_map_mat * final_map[i] * final_mat[i] +
-      beta_max_map * final_map[i] +
-      beta_max_mat * final_mat[i]
-
-  }
-
 }
 
     ",fill=TRUE)
@@ -1177,7 +1087,7 @@ sink()
 #   Trial run  : n_adapt = 1000, n_burnin = 1000, n_iter = 10000,  n_thin = 10
 #   Full run   : n_adapt = 2000, n_burnin = 2000, n_iter = 50000, n_thin = 50
 
-n_chains <- 3
+n_chains <- 6
 n_adapt  <- 2000    # adaptation steps
 n_burnin <- 2000    # burn-in iterations (passed to update())
 n_iter   <- 50000   # sampling iterations (passed to coda.samples())
@@ -1202,9 +1112,10 @@ n_thin   <- 50      # thinning interval
 # SD parameters use abs() to prevent negative starts.
 #
 # n_type  — number of transition types in this run (may be <8 for BD subsets)
-# n_coord — number of unique coordinates (rand_coord initialised near zero)
+# n_coord — number of unique coordinates (site offsets initialised near zero)
+# n_title — number of studies (study offsets initialised near zero)
 
-make_inits <- function(n_type, n_coord = 1) {
+make_inits <- function(n_type, n_coord = 1, n_title = 1) {
   list(
     # Maximum SOC coefficients
     beta_max_intercept = 1.5  + rnorm(1, 0, 0.10),
@@ -1236,6 +1147,7 @@ make_inits <- function(n_type, n_coord = 1) {
     # Reference carbon covariate slopes (one per land-use class)
     beta_init_intercept = c(0.1, 0.5)  + rnorm(2, 0, 0.05),
     beta_init_depth     = c(-0.3, -0.2) + rnorm(2, 0, 0.03),
+    beta_init_depth_deep = c(0, 0)     + rnorm(2, 0, 0.05),
     beta_init_map       = c(0, 0)      + rnorm(2, 0, 0.05),
     beta_init_mat       = c(0, 0)      + rnorm(2, 0, 0.05),
     beta_init_clay      = c(0, 0)      + rnorm(2, 0, 0.05),
@@ -1244,10 +1156,12 @@ make_inits <- function(n_type, n_coord = 1) {
     beta_init_irrigation = c(0, 0)     + rnorm(2, 0, 0.05),
     
     # Coordinate-level random effects: start near zero
-    rand_coord         = c(rep(0, n_coord - 1), NA),  # last is sum-to-zero deterministic
+    u_raw              = rnorm(n_coord, 0, 0.1),
+    v_raw              = rnorm(n_title, 0, 0.1),
     
     # Observation-level SDs
-    coord_sd           = abs(0.5  + rnorm(1, 0, 0.05)),
+    site_sd            = abs(0.3  + rnorm(1, 0, 0.03)),
+    study_sd           = abs(0.2  + rnorm(1, 0, 0.02)),
     c_init_sd          = abs(c(0.3, 0.3) + rnorm(2, 0, 0.02)),
     c_final_sd         = abs(c(0.3, 0.3) + rnorm(2, 0, 0.02))
   )
@@ -1267,6 +1181,9 @@ variables_to_sample <- c("beta_init_intercept"
                          ,"beta_init_irrigation"
                          ,"beta_init_map"
                          ,"beta_init_mat"
+                         ,"beta_init_depth_deep"
+                         ,"beta_init_depth_deep_mat"
+                         ,"beta_init_depth_deep_map"
                          
                          ,"beta_r_intercept"
                          ,"beta_r_depth"
@@ -1290,11 +1207,14 @@ variables_to_sample <- c("beta_init_intercept"
                          ,"c_init_sd"
                          ,"c_final_tau"
                          ,"c_final_sd"
+                         ,"site_sd"
+                         ,"study_sd"
+                         ,"beta_init_intercept_marg"
+                         ,"beta_max_intercept_marg"
                          
                          ,"c_init_true"
                          ,"c_final_true"
                          
-                         ,"c_final_norand"
 )
 
 # Also sample the sd values
@@ -1303,6 +1223,47 @@ sd_variables <- gsub("^beta_mean_", "sd_mean_", variables_to_sample)
 # Combine both sets of variables, ensuring no duplicates
 variables_to_sample <- unique(c(variables_to_sample, sd_variables))
 
+
+# =============================================================================
+# FITTING
+# =============================================================================
+# Chains are fitted in parallel, one per core, each with its own seed. A chain
+# can settle in a far mode of the c_max depth slope whose likelihood is much
+# lower (with these data, mean deviance about 130 above the other chains).
+# A chain whose mean deviance is more than 20 above the best chain's is refitted
+# with a new seed, up to three times.
+fit_chains <- function(model_file, jd, n = n_chains, monitor = variables_to_sample,
+                       inits_drop = character(0), adapt = n_adapt, burnin = n_burnin,
+                       iter = n_iter, thin = n_thin, seed0 = 110) {
+  load.module("dic")
+  one_chain <- function(seed) {
+    set.seed(seed)
+    inits <- make_inits(jd$n_type, jd$n_coord, jd$n_title)
+    inits[inits_drop] <- NULL
+    inits$.RNG.name <- "base::Mersenne-Twister"; inits$.RNG.seed <- seed
+    mod <- jags.model(model_file, data = jd, inits = inits, n.chains = 1, n.adapt = adapt, quiet = TRUE)
+    update(mod, n.iter = burnin)
+    coda.samples(mod, variable.names = c(monitor, "deviance"), n.iter = iter, thin = thin)[[1]]
+  }
+  seeds <- seed0 + seq_len(n)
+  ch <- parallel::mclapply(seeds, one_chain, mc.cores = n)
+  for (attempt in 1:3) {
+    dev <- sapply(ch, function(x) mean(x[, "deviance"]))
+    far <- which(dev > min(dev) + 20)
+    if (!length(far)) break
+    for (w in far) {
+      seeds[w] <- max(seeds) + 1
+      message("  refitting chain ", w, " (mean deviance ", round(dev[w]), " vs ", round(min(dev)), "), seed ", seeds[w])
+      ch[[w]] <- one_chain(seeds[w])
+    }
+  }
+  dev <- sapply(ch, function(x) mean(x[, "deviance"]))
+  if (any(dev > min(dev) + 20)) warning("chain(s) ", paste(which(dev > min(dev) + 20), collapse = ", "),
+                                        " still in a lower-likelihood mode after three refits")
+  out <- mcmc.list(ch)
+  attr(out, "seeds") <- seeds
+  out
+}
 
 primary_outfile <- "./data_output/bayes_output.RData"
 
@@ -1315,18 +1276,10 @@ if (!refit_models && file.exists(primary_outfile)) {
   } else {
     message("No cached primary output found — fitting primary JAGS model.")
   }
-  set.seed(111)
-  mod <- jags.model("./scripts/bayes_script.txt", data = jags_data,
-                    inits    = make_inits(jags_data$n_type, jags_data$n_coord),
-                    n.chains = n_chains, n.adapt = n_adapt)
-  update(mod, n.iter = n_burnin)
-  
-  mod_samp <- coda.samples(mod,
-                           variable.names = variables_to_sample,
-                           n.iter = n_iter, thin = n_thin)
+  mod_samp <- fit_chains("./scripts/bayes_script.txt", jags_data)
   
   # Evaluate convergence: trace plots for scalar parameters
-  # (vectors such as c_init_true and c_final_norand are excluded for clarity)
+  # (vectors such as c_init_true and c_final_true are excluded for clarity)
   MCMCvis::MCMCtrace(mod_samp,
                      params = variables_to_sample[!(variables_to_sample %in% c(
                        "c_init_true", "c_final_true",
@@ -1395,9 +1348,9 @@ print(worst_neff[, c("Rhat", "n.eff")])
 
 # =============================================================================
 # Two-panel figure combining the empirical variogram (left) and a global map
-# of mean residuals per coordinate (right).  Both panels use fixed-effect-only
-# residuals (c_final_norand and c_init_true) pooled across reference and
-# restored sites.
+# of mean residuals per coordinate (right).  Both panels use residuals from
+# the fitted model (c_final_true and c_init_true, including site and study
+# offsets) pooled across reference and restored sites.
 #
 # The variogram shows the scale at which residual spatial autocorrelation
 # operates.  If semivariance reaches the marginal variance (sill) at short-to-
@@ -1412,7 +1365,7 @@ print(worst_neff[, c("Rhat", "n.eff")])
 ipak("geosphere")  # distGeo() — not loaded elsewhere
 
 # ── Compute pooled residuals ───────────────────────────────────────────────────
-norand_summary <- MCMCvis::MCMCsummary(mod_samp, params = "c_final_norand",
+norand_summary <- MCMCvis::MCMCsummary(mod_samp, params = "c_final_true",
                                        probs = 0.5)
 pred_final    <- norand_summary[, "50%"][jags_data$final_id]
 resid_final_v <- jags_data$c_final_obs - pred_final
@@ -1542,8 +1495,7 @@ for (dev_type in c("png", "pdf")) {
 rm(norand_summary, pred_final, resid_final_v,
    init_summary, pred_init, resid_init_v,
    resid_pooled, variog_df, sill_val, n_pairs_total,
-   resid_coord_df, resid_sd, scale_lim, world,
-   p_variog, p_map, combined)
+   resid_coord_df, resid_sd, scale_lim, world, combined)   # p_variog and p_map are reused by 07
 
 
 
@@ -1588,37 +1540,40 @@ build_jags_data <- function(dat) {
   # dataset.  See Section 3 for commentary on each step.
   
   dat$init_id <- dat %>%
-    dplyr::select(coord_id, depth_avg, Authors, Year) %>%
+    dplyr::select(coord_id, depth_avg, Authors, Year, lu_start) %>%
     apply(1, function(x) paste(x, collapse = "")) %>%
     as.factor() %>% as.numeric()
   
   dat$final_id <- dat %>%
-    dplyr::select(coord_id, depth_avg, Authors, Year, AGE, lu_end, MGMT) %>%
+    dplyr::select(coord_id, depth_avg, Authors, Year, lu_start, AGE, lu_end, MGMT) %>%
     apply(1, function(x) paste(x, collapse = "")) %>%
     as.factor() %>% as.numeric()
   
-  dat <- dat %>% mutate(title_id = as.numeric(as.factor(Title)))
+  dat <- dat %>% mutate(title_id = as.numeric(as.factor(coalesce(Title, Authors))))
   dat <- dat[order(dat$final_id), ]
+  # Rows repeating a whole comparison (same reference and restored values) are separate plots
+  # with equal values; pair_copy keeps them apart
+  dat <- dat %>% group_by(final_id, across(starts_with("Ctrl")), across(starts_with("Aban"))) %>%
+    mutate(pair_copy = row_number()) %>% ungroup() %>% as.data.frame()
   
   i_dat <- dat %>%
     dplyr::select(-starts_with("Aban"), -contains("accrual"),
                   -contains("Perc_change"), -contains("Cum_Aban"),
                   -starts_with("SE"), -starts_with("SD"),
                   -obs, -starts_with("AGE"), -final_id)
-  i_dat <- i_dat[!duplicated(i_dat %>%
-                               dplyr::select(-Profile_ID, -lu_end, -lu_start)), ]
+  i_dat <- i_dat[!duplicated(i_dat %>% dplyr::select(init_id, starts_with("Ctrl"))), ]   # one row per measurement
   i_dat <- i_dat %>% mutate(init_profile_id = as.numeric(as.factor(Profile_ID)))
   
   f_dat <- dat %>%
     dplyr::select(-starts_with("Ctrl"), -contains("accrual"),
                   -contains("Perc_change"), -contains("Cum_Ctrl"),
                   -starts_with("SE"), -starts_with("SD"), -obs)
-  f_dat <- f_dat[!duplicated(f_dat %>% dplyr::select(-Profile_ID)), ]
+  f_dat <- f_dat[!duplicated(f_dat %>% dplyr::select(final_id, starts_with("Aban"), pair_copy)), ]
   f_dat <- f_dat %>% mutate(final_profile_id = as.numeric(as.factor(Profile_ID)))
   
   i_covars <- i_dat %>%
     dplyr::select(init_id, depth_avg, MAP, MAT, clay, nitrogen, irrigation,
-                  title_id, lu_start, lu_end) %>%
+                  title_id, coord_id, lu_start, lu_end) %>%
     group_by(init_id) %>%
     summarize(across(where(is.numeric), mean),
               across(where(is.character), first))
@@ -1639,6 +1594,7 @@ build_jags_data <- function(dat) {
     c_init_obs  = log(i_dat$Ctrl_c_dens_av),
     
     init_depth = (log(i_covars$depth_avg) - sc_df["depth","center"]) / sc_df["depth","scale"],
+    init_depth_deep = pmax(0, log(i_covars$depth_avg / 30) / sc_df["depth","scale"]),
     init_age   = rep(0, nrow(i_covars)),
     init_map   = (log(i_covars$MAP)       - sc_df["map",  "center"]) / sc_df["map",  "scale"],
     init_mat   = (i_covars$MAT            - sc_df["mat",  "center"]) / sc_df["mat",  "scale"],
@@ -1673,6 +1629,7 @@ build_jags_data <- function(dat) {
     init_profile_id     = i_dat$init_profile_id,
     final_profile_id    = f_dat$final_profile_id,
     final_coord         = as.numeric(as.factor(f_covars$coord_id)),
+    init_coord          = as.numeric(factor(i_covars$coord_id, levels = levels(as.factor(f_covars$coord_id)))),
     
     n_init_obs  = nrow(i_dat),
     n_init_id   = nrow(i_covars),
@@ -1770,7 +1727,9 @@ run_sensitivity <- function(filtered_dat, label, outfile, obj_name,
   if (!refit_models && file.exists(outfile)) {
     message("\nLoading cached sensitivity output (", label, ") from ", outfile)
     load(outfile, envir = parent.env(environment()))
-    return(invisible(get(obj_name, envir = parent.env(environment()))))
+    out <- get(obj_name, envir = parent.env(environment()))
+    attr(out, "types") <- type_labels(filtered_dat)
+    return(invisible(out))
   }
   
   if (refit_models) {
@@ -1799,18 +1758,10 @@ run_sensitivity <- function(filtered_dat, label, outfile, obj_name,
     }
   }
   
-  set.seed(111)
-  mod_sens <- jags.model(model_file,
-                         data     = jd_sens,
-                         inits    = make_inits(jd_sens$n_type, jd_sens$n_coord),
-                         n.chains = chains,
-                         n.adapt  = adapt)
-  update(mod_sens, n.iter = burnin)
+  mod_samp_out <- fit_chains(model_file, jd_sens, n = chains, adapt = adapt, burnin = burnin,
+                             iter = iter, thin = thin)
   
-  mod_samp_out <- coda.samples(mod_sens,
-                               variable.names = variables_to_sample,
-                               n.iter = iter, thin = thin)
-  
+  attr(mod_samp_out, "types") <- type_labels(filtered_dat)   # read by sens_summary()
   mod_summary_out <- MCMCvis::MCMCsummary(mod_samp_out)
   n_bad <- sum(mod_summary_out$Rhat > 1.1, na.rm = TRUE)
   if (n_bad > 0) {
@@ -1842,14 +1793,17 @@ run_sensitivity <- function(filtered_dat, label, outfile, obj_name,
 #     dense integer sequence (e.g. 1-7 when one type is dropped).
 #   - type_vals and n_type are computed from the same reduced set, so the
 #     model prior loop (for i in type_vals) covers exactly the types present.
-#   - make_inits() uses the updated n_type and n_coord, so initial value
-#     vectors (beta_r_intercept, m_val, rand_coord) match exactly.
+#   - make_inits() uses the updated n_type, n_coord and n_title, so initial
+#     value vectors (beta_r_intercept, m_val, u_raw, v_raw) match exactly.
 #   - final_coord and n_coord are likewise recomputed from remaining rows.
 # The dropped type simply does not appear in the sensitivity model or its
 # output.  sens_summary() handles this correctly by filling NA for any
 # transition type present in the primary model but absent in the sensitivity
 # run, so the comparison figure shows a blank at the correct row position
 # rather than a misaligned point.
+# Transition types in the order build_jags_data() indexes them (final_type)
+type_labels <- function(dat) sort(unique(paste(dat$lu_start, dat$lu_end, dat$MGMT)))
+
 drop_sparse_types <- function(dat, min_n = 20) {
   type_vec    <- paste(dat$lu_start, dat$lu_end, dat$MGMT)
   type_counts <- table(type_vec)
@@ -1908,26 +1862,6 @@ mod_samp_bd <- run_sensitivity(
   jags_data_override = bd_max_priors
 )
 
-# ── (b) Management uncertainty sensitivity ────────────────────────────────────
-# Excludes rows where management was originally coded "?" (assigned to "N"
-# in the primary analysis as a conservative assumption).
-mod_samp_mgmt <- run_sensitivity(
-  filter(c_dat, !MGMT_is_uncertain),
-  label    = "MGMT uncertainty",
-  outfile  = "./data_output/bayes_output_mgmt_sens.RData",
-  obj_name = "mod_samp_mgmt"
-)
-
-# ── (c) SOM-to-SOC conversion sensitivity ─────────────────────────────────────
-# Excludes rows where the SOM→SOC van Bemmelen conversion (factor 0.5) was
-# applied, testing whether the fixed conversion factor introduces bias.
-mod_samp_som <- run_sensitivity(
-  filter(c_dat, !som_converted),
-  label    = "SOM conversion",
-  outfile  = "./data_output/bayes_output_som_sens.RData",
-  obj_name = "mod_samp_som"
-)
-
 # ── (d) Original bulk density sensitivity ─────────────────────────────────────
 # Uses the original reported BD values (Ctrl/Aban_BD_raw) for all rows,
 # including profiles flagged as problematic (repeated constant values).
@@ -1970,16 +1904,7 @@ if (!refit_models && file.exists(origbd_outfile)) {
   # consistent with the BD gap-filling run above.
   for (nm in names(bd_max_priors)) jd_origbd[[nm]] <- bd_max_priors[[nm]]
   
-  set.seed(111)
-  mod_origbd <- jags.model("./scripts/bayes_script.txt",
-                           data     = jd_origbd,
-                           inits    = make_inits(jd_origbd$n_type, jd_origbd$n_coord),
-                           n.chains = n_chains,
-                           n.adapt  = n_adapt)
-  update(mod_origbd, n.iter = n_burnin)
-  mod_samp_origbd <- coda.samples(mod_origbd,
-                                  variable.names = variables_to_sample,
-                                  n.iter = n_iter, thin = n_thin)
+  mod_samp_origbd <- fit_chains("./scripts/bayes_script.txt", jd_origbd)
   mod_summary_origbd <- MCMCvis::MCMCsummary(mod_samp_origbd)
   n_bad_origbd <- sum(mod_summary_origbd$Rhat > 1.1, na.rm = TRUE)
   if (n_bad_origbd > 0) {
@@ -2008,13 +1933,9 @@ if (!refit_models && file.exists(origbd_outfile)) {
 #     precision = 4 (SD = 0.5) is intentionally broad
 #   - All slope priors: dnorm(0, 1) — centred at zero on the standardised
 #     covariate scale, weakly informative
-#   - Sign constraints on beta_max_map T(0,) and beta_max_mat T(,0) are
-#     RETAINED — these encode a basic physical expectation (more precipitation
-#     → more SOC; more heat → less SOC) and are independent of any gridded
-#     product
 #
-# All other model structure — the Chapman-Richards trajectory, coordinate-level
-# random effects on r_val, hierarchical r intercepts — is identical to the
+# All other model structure — the Chapman-Richards trajectory, site and study
+# offsets, hierarchical r intercepts — is identical to the
 # primary model.  The full c_dat dataset is used (no rows filtered), so any
 # difference in posteriors reflects prior sensitivity only.
 
@@ -2045,12 +1966,17 @@ cat("
       beta_init_map_mat[init_lu_start[i]]    * init_map[i] * init_mat[i] +
       beta_init_irrigation[init_lu_start[i]] * init_irrigation[i] +
       beta_init_map[init_lu_start[i]]        * init_map[i] +
-      beta_init_mat[init_lu_start[i]]        * init_mat[i]
+      beta_init_mat[init_lu_start[i]]        * init_mat[i] +
+      beta_init_depth_deep[init_lu_start[i]] * init_depth_deep[i] +
+      beta_init_depth_deep_mat * init_depth_deep[i] * init_mat[i] +
+      beta_init_depth_deep_map * init_depth_deep[i] * init_map[i] +
+      u[init_coord[i]] +
+      v_study[init_title[i]]
   }
 
 
   # Process model: recovery trajectory - identical structure to primary,
-  # including coordinate-level random effect on r_val
+  # including the site and study offsets
   for(i in 1:n_final_id){
 
     c_final_true[i] <- log(exp(c_init_true[init_compare_id[i]]) +
@@ -2063,8 +1989,7 @@ cat("
       beta_r_nitrogen[final_lu_start[i]] * final_nitrogen[i] +
       beta_r_map_mat[final_lu_start[i]]  * final_map[i] * final_mat[i] +
       beta_r_map[final_lu_start[i]]      * final_map[i] +
-      beta_r_mat[final_lu_start[i]]      * final_mat[i] +
-      rand_coord[final_coord[i]]
+      beta_r_mat[final_lu_start[i]]      * final_mat[i]
 
     c_max[i] <- beta_max_intercept +
       beta_max_depth    * final_depth[i] +
@@ -2072,7 +1997,9 @@ cat("
       beta_max_nitrogen * final_nitrogen[i] +
       beta_max_map_mat  * final_map[i] * final_mat[i] +
       beta_max_map      * final_map[i] +
-      beta_max_mat      * final_mat[i]
+      beta_max_mat      * final_mat[i] +
+      u[final_coord[i]] +
+      v_study[final_title[i]]
   }
 
 
@@ -2090,7 +2017,10 @@ cat("
     beta_init_map_mat[i]   ~ dnorm(0, 1)
     beta_init_map[i]       ~ dnorm(0, 1)
     beta_init_mat[i]       ~ dnorm(0, 1)
+    beta_init_depth_deep[i] ~ dnorm(0, 1)
   }
+  beta_init_depth_deep_mat ~ dnorm(0, 1)
+  beta_init_depth_deep_map ~ dnorm(0, 1)
 
   for(i in lu_start_vals){
     beta_init_irrigation[i] ~ dnorm(beta_mean_init_irrigation, tau_mean_init_irrigation)
@@ -2099,11 +2029,11 @@ cat("
   # r covariate priors - unchanged from primary (already weakly informative)
   for(i in 1:2){
     beta_r_depth[i]    ~ dnorm(0, 0.25)
-    beta_r_clay[i]     ~ dnorm(0, 0.25)
-    beta_r_nitrogen[i] ~ dnorm(0, 0.25)
-    beta_r_map_mat[i]  ~ dnorm(0, 0.25)
-    beta_r_map[i]      ~ dnorm(0, 0.25)
-    beta_r_mat[i]      ~ dnorm(0, 0.25)
+    beta_r_clay[i]     ~ dnorm(0, 4)
+    beta_r_nitrogen[i] ~ dnorm(0, 4)
+    beta_r_map_mat[i]  ~ dnorm(0, 4)
+    beta_r_map[i]      ~ dnorm(0, 4)
+    beta_r_mat[i]      ~ dnorm(0, 4)
   }
 
   # r intercepts - hierarchical prior, unchanged
@@ -2117,27 +2047,36 @@ cat("
   sd_mean_r_intercept ~ dunif(0, 5)
 
   # Max SOC: intercept anchored to observed mean log SOC.
-  # Sign constraints on map and mat RETAINED - physical, not data-derived.
   beta_max_intercept ~ dnorm(obs_log_soc_mean, 4)
   beta_max_depth     ~ dnorm(0, 1)
   beta_max_clay      ~ dnorm(0, 1)
   beta_max_nitrogen  ~ dnorm(0, 1)
   beta_max_map_mat   ~ dnorm(0, 1)
-  beta_max_map       ~ dnorm(0, 1)T(0, )
-  beta_max_mat       ~ dnorm(0, 1)T(, 0)
+  beta_max_map       ~ dnorm(0, 1)
+  beta_max_mat       ~ dnorm(0, 1)
 
   # Irrigation hyperprior - unchanged
   beta_mean_init_irrigation ~ dnorm(0, 0.5)
   tau_mean_init_irrigation <- pow(sd_mean_init_irrigation, -2)
   sd_mean_init_irrigation ~ dunif(0, 5)
 
-  # Coordinate-level random effect on r - identical to primary model
-  for(i in 1:(n_coord-1)){
-    rand_coord[i] ~ dnorm(0, tau_coord)
+  # Site and study offsets - identical to primary model
+  for(i in 1:n_coord){
+    u_raw[i] ~ dnorm(0, 1)
+    u[i] <- site_sd * u_raw[i]
   }
-  rand_coord[n_coord] <- -sum(rand_coord[1:(n_coord-1)])
-  tau_coord <- pow(coord_sd, -2)
-  coord_sd ~ dunif(0, 5)
+  site_sd ~ dnorm(0, 6.25)T(0, )
+  for(i in 1:n_title){
+    v_raw[i] ~ dnorm(0, 1)
+    v_study[i] <- study_sd * v_raw[i]
+  }
+  study_sd ~ dnorm(0, 6.25)T(0, )
+  # Intercepts at the mean level over the site and study offsets, used for
+  # predictions: E[exp(u + v_study)] = exp((site_sd^2 + study_sd^2) / 2)
+  for(k in 1:2){
+    beta_init_intercept_marg[k] <- beta_init_intercept[k] + (pow(site_sd, 2) + pow(study_sd, 2)) / 2
+  }
+  beta_max_intercept_marg <- beta_max_intercept + (pow(site_sd, 2) + pow(study_sd, 2)) / 2
 
   # Observation-level SDs - unchanged
   for(i in 1:2){
@@ -2145,29 +2084,6 @@ cat("
     c_init_sd[i]   ~ dunif(0, 5)
     c_final_tau[i] <- pow(c_final_sd[i], -2)
     c_final_sd[i]  ~ dunif(0, 5)
-  }
-
-  # Derived quantities - identical to primary model
-  for(i in 1:n_final_id){
-    c_final_norand[i] <- log(exp(c_init_true[init_compare_id[i]]) +
-                               (exp(c_max_norand[i]) - exp(c_init_true[init_compare_id[i]])) *
-                               (1 - exp(-final_age[i] / exp(r_val_norand[i]))) ^ exp(m_val[final_type[i]]))
-
-    r_val_norand[i] <- beta_r_intercept[final_type[i]] +
-      beta_r_depth[final_lu_start[i]]    * final_depth[i] +
-      beta_r_clay[final_lu_start[i]]     * final_clay[i] +
-      beta_r_nitrogen[final_lu_start[i]] * final_nitrogen[i] +
-      beta_r_map_mat[final_lu_start[i]]  * final_map[i] * final_mat[i] +
-      beta_r_map[final_lu_start[i]]      * final_map[i] +
-      beta_r_mat[final_lu_start[i]]      * final_mat[i]
-
-    c_max_norand[i] <- beta_max_intercept +
-      beta_max_depth    * final_depth[i] +
-      beta_max_clay     * final_clay[i] +
-      beta_max_nitrogen * final_nitrogen[i] +
-      beta_max_map_mat  * final_map[i] * final_mat[i] +
-      beta_max_map      * final_map[i] +
-      beta_max_mat      * final_mat[i]
   }
 
 }
@@ -2195,17 +2111,7 @@ if (!refit_models && file.exists(weakprior_outfile)) {
     message("\n-- Sensitivity run: weak priors (no cached file found, fitting from scratch) (",
             nrow(c_dat), " rows, full dataset) ------")
   }
-  set.seed(111)
-  mod_wp <- jags.model("./scripts/bayes_script_weakprior.txt",
-                       data     = jags_data_wp,
-                       inits    = make_inits(jags_data_wp$n_type, jags_data_wp$n_coord),
-                       n.chains = n_chains,
-                       n.adapt  = n_adapt)
-  update(mod_wp, n.iter = n_burnin)
-  
-  mod_samp_wp <- coda.samples(mod_wp,
-                              variable.names = variables_to_sample,
-                              n.iter = n_iter, thin = n_thin)
+  mod_samp_wp <- fit_chains("./scripts/bayes_script_weakprior.txt", jags_data_wp)
   
   mod_summary_wp <- MCMCvis::MCMCsummary(mod_samp_wp)
   hist(mod_summary_wp$Rhat,
@@ -2221,6 +2127,26 @@ if (!refit_models && file.exists(weakprior_outfile)) {
   save(file = weakprior_outfile,
        mod_samp_wp, variables_to_sample, sc_df, jags_data_wp, mod_summary_wp)
 }
+
+# ── (b) Management uncertainty sensitivity ────────────────────────────────────
+# Excludes rows where management was originally coded "?" (assigned to "N"
+# in the primary analysis as a conservative assumption).
+mod_samp_mgmt <- run_sensitivity(
+  filter(c_dat, !MGMT_is_uncertain),
+  label    = "MGMT uncertainty",
+  outfile  = "./data_output/bayes_output_mgmt_sens.RData",
+  obj_name = "mod_samp_mgmt"
+)
+
+# ── (c) SOM-to-SOC conversion sensitivity ─────────────────────────────────────
+# Excludes rows where the SOM→SOC van Bemmelen conversion (factor 0.5) was
+# applied, testing whether the fixed conversion factor introduces bias.
+mod_samp_som <- run_sensitivity(
+  filter(c_dat, !som_converted),
+  label    = "SOM conversion",
+  outfile  = "./data_output/bayes_output_som_sens.RData",
+  obj_name = "mod_samp_som"
+)
 
 # SECTION 7 — SENSITIVITY COMPARISON FIGURE
 # =============================================================================
@@ -2253,6 +2179,12 @@ sens_summary <- function(samp, params) {
   # Fill in whatever the sensitivity run has
   sm_sens <- MCMCvis::MCMCsummary(samp, params = params,
                                   probs = c(0.025, 0.5, 0.975))
+  # A run without some transition types indexes the rest 1, 2, ...; map them to the primary's types
+  if (!is.null(attr(samp, "types"))) {
+    rn <- rownames(sm_sens); k <- grepl("^(beta_r_intercept|m_val)\\[", rn)
+    idx <- as.integer(sub(".*\\[([0-9]+)\\]", "\\1", rn[k]))
+    rownames(sm_sens)[k] <- sprintf("%s[%d]", sub("\\[.*", "", rn[k]), match(attr(samp, "types")[idx], type_labels(c_dat)))
+  }
   common  <- intersect(rownames(template), rownames(sm_sens))
   template[common, ] <- sm_sens[common, ]
   template
@@ -2290,6 +2222,8 @@ col_left  <- c(rep(c("#d95f02", "#7570b3"), times = 8), rep("black", 7))
 col_right <- c(rep(c("#d95f02", "#7570b3"), each  = 4),
                rep(c("#d95f02", "#7570b3"), times = 6),
                rep(c("#d95f02", "#7570b3"), each  = 4))
+
+attr(mod_samp_origbd, "types") <- type_labels(c_dat_origbd)
 
 sens_list <- list(
   list(samp  = mod_samp_bd,
@@ -2560,7 +2494,7 @@ for (dev_type in c("png", "pdf")) {
     png("./figures/effect_sizes_omnibus.png",
         width = 12, height = 14, unit = "in", res = 440)
   } else {
-    pdf("./figures/effect_sizes_omnibus.pdf",
+    cairo_pdf("./figures/effect_sizes_omnibus.pdf",
         width = 12, height = 14)
   }
   
@@ -2908,7 +2842,7 @@ png("./figures/prior_posterior_slopes.png",
 print(p_overlap)
 dev.off()
 
-pdf("./figures/prior_posterior_slopes.pdf",
+cairo_pdf("./figures/prior_posterior_slopes.pdf",
     width = 7, height = 10)
 print(p_overlap)
 dev.off()
@@ -3084,7 +3018,9 @@ for(depth in depth_vals){
         
         ms_df[,"beta_init_map[1]"] * sc_fun(var = "map", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2), "map"])) + 
         
-        ms_df[,"beta_init_mat[1]"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2), "mat"]))
+        ms_df[,"beta_init_mat[1]"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2), "mat"])) +
+        
+        (ms_df[,"beta_init_depth_deep[1]"] + ms_df[,"beta_init_depth_deep_mat"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2), "mat"])) + ms_df[,"beta_init_depth_deep_map"] * sc_fun(var = "map", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2), "map"]))) * max(0, sc_fun(var = "depth", natural_val = depth) - sc_fun(var = "depth", natural_val = 30))
       
       
       
@@ -3303,7 +3239,9 @@ for (dev_type in c("png", "pdf")) {
           
           ms_df[,"beta_init_map[2]"] * sc_fun(var = "map", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2)-2, "map"])) + 
           
-          ms_df[,"beta_init_mat[2]"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2)-2, "mat"]))
+          ms_df[,"beta_init_mat[2]"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2)-2, "mat"])) +
+          
+          (ms_df[,"beta_init_depth_deep[2]"] + ms_df[,"beta_init_depth_deep_mat"] * sc_fun(var = "mat", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2)-2, "mat"])) + ms_df[,"beta_init_depth_deep_map"] * sc_fun(var = "map", natural_val = as.numeric(lu_avg[[which(depth_vals == depth)]][ceiling(lu/2)-2, "map"]))) * max(0, sc_fun(var = "depth", natural_val = depth) - sc_fun(var = "depth", natural_val = 30))
         
         
         
@@ -3506,6 +3444,7 @@ for (dev_type in c("png", "pdf")) {
 # This is a little clunky/overcomplicated but want to plot at 15 cm
 
 depth_vals <- c(5,15,100)
+set.seed(111)
 
 lu_avg <- list()
 
@@ -3638,6 +3577,12 @@ for(depth in depth_vals){
                      paste(col_name, "med", sep = "_"),
                      paste(col_name, "hi", sep = "_"))] <- unlist(quantile(perc_change_vals,
                                                                            probs = c(0.025, 0.5, 0.975)))
+      # 95% prediction interval for a new paired comparison at a new site in a new study:
+      # study and site effects cancel in the relative gain, so it adds the residual
+      # variation of the restored and agricultural records
+      new_site_vals <- (exp(final_vals - init_vals + rnorm(nrow(ms_df), 0, mod_samp_df[, paste0("c_final_sd[", ceiling(lu/2), "]")]) -
+                              rnorm(nrow(ms_df), 0, mod_samp_df[, "c_init_sd[1]"])) - 1) * 100
+      age_out[ind, paste(col_name, c("pi_lo", "pi_hi"), sep = "_")] <- unlist(quantile(new_site_vals, probs = c(0.025, 0.975)))
       
     }
   }
@@ -3721,122 +3666,18 @@ for(depth in depth_vals){
                      paste(col_name, "med", sep = "_"),
                      paste(col_name, "hi", sep = "_"))] <- unlist(quantile(perc_change_vals,
                                                                            probs = c(0.025, 0.5, 0.975)))
+      # 95% prediction interval for a new paired comparison at a new site in a new study:
+      # study and site effects cancel in the relative gain, so it adds the residual
+      # variation of the restored and agricultural records
+      new_site_vals <- (exp(final_vals - init_vals + rnorm(nrow(ms_df), 0, mod_samp_df[, paste0("c_final_sd[", ceiling(lu/2)-2, "]")]) -
+                              rnorm(nrow(ms_df), 0, mod_samp_df[, "c_init_sd[2]"])) - 1) * 100
+      age_out[ind, paste(col_name, c("pi_lo", "pi_hi"), sep = "_")] <- unlist(quantile(new_site_vals, probs = c(0.025, 0.975)))
       
     }
   }
 }
 
 
-
-# ylims <- c(-50, 300)
-
-# 2×2 layout
-
-ylims <- c(0, 300)
-plot_panel <- function(active_i, natural_i, title, poly_col, line_col, trans_index){
-  # Mapping from index to lu_start / lu_end
-  trans_map <- data.frame(
-    index    = 1:4,
-    label    = c("Cropland → Forest", "Cropland → Open", "Pasture → Forest", "Pasture → Open"),
-    lu_start = c("C", "C", "P", "P"),
-    lu_end   = c("F", "O", "F", "O")
-  )
-  
-  this_trans <- trans_map[trans_index, ]
-  
-  # Filter observations for this transition (active + passive)
-  rug_df <- final_dat %>%
-    filter(lu_start == this_trans$lu_start,
-           lu_end   == this_trans$lu_end)
-  
-  rug_vals <- rug_df %>%
-    group_by(final_profile_id) %>%
-    summarise(max_age = max(AGE, na.rm = TRUE)) %>%
-    pull(max_age)
-  
-  # Compute percent label
-  trans_counts <- final_covars %>%
-    mutate(group = paste(lu_start, lu_end)) %>%
-    count(group)
-  
-  this_group <- paste(this_trans$lu_start, this_trans$lu_end)
-  pct_val <- trans_counts %>%
-    filter(group == this_group) %>%
-    mutate(pct = round(100 * n / sum(trans_counts$n))) %>%
-    pull(pct)
-  
-  pct_label <- if(length(pct_val) == 1) {
-    paste0(pct_val, "% of records")
-  } else {
-    "NA% of records"
-  }
-  
-  # plot setup
-  plot(age_out$age, age_out[[paste0("depth_avg_", active_i, "_med")]],
-       type = "n",
-       ylim = ylims,
-       xlab = "",
-       xaxt = "n",
-       yaxt = "n",
-       ylab = ifelse(active_i %in% c(1,5), "Percent change in SOC density", ""),
-       las = 1,
-       frame = FALSE)
-  mtext(side = 3, line = 0, title, cex = 0.8)
-  
-  if(active_i %in% c(1,5)){
-    my_y_labels <- seq(0, ylims[2], by = 50)
-  } else{
-    my_y_labels <- rep("",length(seq(0, ylims[2], by = 50)))
-  }
-  
-  axis(2, at = seq(0, ylims[2], by = 50), las = 1,
-       labels = my_y_labels)
-  
-  if(active_i %in% c(5,7)){
-    my_x_labels <- seq(0, 100, by = 20)
-  } else{
-    my_x_labels <- rep("",length(seq(0, 100, by = 20)))
-  }
-  
-  axis(1, at = seq(0, 100, by = 20), las = 1,
-       labels = my_x_labels)
-  
-  mtext(side = 1, line = 2.25, ifelse(active_i %in% c(5,7), "Years since restoration", ""), cex = 0.8)
-  
-  # Natural regrowth: shaded CI + solid median
-  polygon(c(age_out$age, rev(age_out$age)),
-          c(age_out[[paste0("depth_avg_", natural_i, "_lo")]],
-            rev(age_out[[paste0("depth_avg_", natural_i, "_hi")]])),
-          col   = poly_col,
-          border= NA)
-  lines(age_out$age,
-        age_out[[paste0("depth_avg_", natural_i, "_med")]],
-        lwd = 2,
-        col = line_col)
-  
-  # Active restoration: dashed median + dashed CI
-  lines(age_out$age,
-        age_out[[paste0("depth_avg_", active_i, "_med")]],
-        lty = 2, lwd = 1,
-        col = line_col)
-  lines(age_out$age,
-        age_out[[paste0("depth_avg_", active_i, "_lo")]],
-        lty = 2, lwd = 0.5,
-        col = line_col)
-  lines(age_out$age,
-        age_out[[paste0("depth_avg_", active_i, "_hi")]],
-        lty = 2, lwd = 0.5,
-        col = line_col)
-  
-  # Rug: jitter, clip at 100, add alpha transparency
-  if(length(rug_vals) > 0){
-    rug((pmin(rug_vals, 100) + runif(length(rug_vals), -0.5,0.5)), ticksize = 0.02,
-        col = adjustcolor(line_col, alpha.f = 0.4))
-  }
-  
-  # Label: percent of all observations
-  text(x = 100, y = 290, labels = pct_label, adj = 1, cex = 0.7)
-}
 
 add_label <- function(lab){
   u <- par("usr")
@@ -3850,51 +3691,6 @@ add_label <- function(lab){
   )
 }
 
-# Make the plot
-for (dev_type in c("png", "pdf")) {
-  if (dev_type == "png")
-    png(file = "./figures/SOC vs age four panel.png", width = 5, height = 5, units = "in", res = 440)
-  else
-    pdf(file = "./figures/SOC vs age four panel.pdf", width = 5, height = 5)
-  par(mfrow = c(2,2))
-  par(mar = c(2, 4, 2.5, 0.2) + 0.1)
-  
-  # Top row
-  plot_panel(active_i  = 1, natural_i  = 2, title = "Cropland → Forest",
-             line_col = "#d95f02",
-             poly_col = "#f4c29f",
-             trans_index = 1)
-  add_label("A")
-  legend(x = 0, y = ylims[2],
-         legend = c("Passive", "Active"),
-         lty    = c(1, 2),
-         lwd    = c(2, 1),
-         cex = 0.8,
-         bty = "n")
-  
-  plot_panel(active_i  = 3, natural_i  = 4, title = "Cropland → Open",
-             line_col = "#d95f02",
-             poly_col = "#f4c29f",
-             trans_index = 2)
-  add_label("B")
-  
-  # Bottom row
-  par(mar = c(4, 4, 0.5, 0.2) + 0.1)
-  plot_panel(active_i  = 5, natural_i  = 6, title = "Pasture → Forest",
-             line_col = "#7570b3",
-             poly_col = "#c8c6e1",
-             trans_index = 3)
-  add_label("C")
-  
-  plot_panel(active_i  = 7, natural_i  = 8, title = "Pasture → Open",
-             line_col = "#7570b3",
-             poly_col = "#c8c6e1",
-             trans_index = 4)
-  add_label("D")
-  
-  dev.off()
-  message("Saved ./figures/SOC vs age four panel.", dev_type)
-}
 
 
 
@@ -3912,15 +3708,19 @@ types    <- c(
 med_cols <- paste0("depth_avg_", 1:8, "_med")
 lo_cols  <- paste0("depth_avg_", 1:8, "_lo")
 hi_cols  <- paste0("depth_avg_", 1:8, "_hi")
+pi_lo_cols <- paste0("depth_avg_", 1:8, "_pi_lo")
+pi_hi_cols <- paste0("depth_avg_", 1:8, "_pi_hi")
 
 # 3) Build the summary table
 summary_table <- tibble(
   type = types,
   lo   = map_dbl(lo_cols,  ~ age100[[.x]]),
   med  = map_dbl(med_cols, ~ age100[[.x]]),
-  hi   = map_dbl(hi_cols, ~ age100[[.x]])
+  hi   = map_dbl(hi_cols, ~ age100[[.x]]),
+  pi_lo = map_dbl(pi_lo_cols, ~ age100[[.x]]),
+  pi_hi = map_dbl(pi_hi_cols, ~ age100[[.x]])
 ) %>%
-  mutate(across(c(lo, med, hi), ~ signif(.x, 3)))
+  mutate(across(c(lo, med, hi, pi_lo, pi_hi), ~ signif(.x, 3)))
 
 # 5) Preview
 summary_table
@@ -4054,8 +3854,8 @@ prop_over_zero <- function(x) mean(x > 0)
 # the four contrasts we care about:
 contrasts <- tibble(
   name     = c("C→F", "C→O", "P→F", "P→O"),
-  lu_act   = c(2,      4,      6,      8   ),
-  lu_nat   = c(1,      3,      5,      7   )
+  lu_act   = c(1,      3,      5,      7   ),
+  lu_nat   = c(2,      4,      6,      8   )
 )
 
 # ages to evaluate
@@ -4092,6 +3892,25 @@ results <- results %>%
 write.csv(results,
           file = "./figures/table_active_vs_natural_restoration.csv",
           row.names = FALSE)
+
+# Extended Data table: SOC change at 100 yr under natural regrowth and, for cropland, active
+# restoration (percent of agricultural SOC at 15 cm, with the 95% prediction interval for a new
+# paired comparison under natural regrowth), and the active-minus-natural contrast at 10 and 100 yr
+# (percentage points). Active restoration of pasture is not reported (too few records).
+fmt_ci <- function(m, l, h) sprintf("%.1f (%.1f to %.1f)", m, l, h)
+ed_table_change <- map_dfr(c("C→F", "C→O", "P→F", "P→O"), function(tr) {
+  nat <- summary_table[summary_table$type == paste(tr, "passive"), ]
+  act <- summary_table[summary_table$type == paste(tr, "active"), ]
+  con <- function(a) results[results$contrast == tr & results$age == a, ]
+  crop <- startsWith(tr, "C")
+  tibble(transition = tr,
+         natural_100yr = fmt_ci(nat$med, nat$lo, nat$hi),
+         natural_100yr_prediction_interval = sprintf("%.0f to %.0f", nat$pi_lo, nat$pi_hi),
+         active_100yr = if (crop) fmt_ci(act$med, act$lo, act$hi) else "",
+         active_minus_natural_10yr = if (crop) with(con(10), fmt_ci(median, lower, upper)) else "",
+         active_minus_natural_100yr = if (crop) with(con(100), fmt_ci(median, lower, upper)) else "")
+})
+write.csv(ed_table_change, file = "./figures/table_soc_change_and_contrasts.csv", row.names = FALSE)
 
 
 
@@ -4501,7 +4320,7 @@ predictions <-
         #—— 5. pull out all the posterior draws from ms_df ——————————————
         # beta_init_intercept[1] etc.
         init_vals <- 
-          ms_df[, paste0("beta_init_intercept[", lu_idx, "]")] +
+          ms_df[, paste0("beta_init_intercept_marg[", lu_idx, "]")] +
           ms_df[, paste0("beta_init_depth[",     lu_idx, "]")] * depth_s +
           ms_df[, paste0("beta_init_clay[",      lu_idx, "]")] * clay_s +
           ms_df[, paste0("beta_init_nitrogen[",  lu_idx, "]")] * nit_s +
@@ -4520,7 +4339,7 @@ predictions <-
           ms_df[, paste0("beta_r_map_mat[",   lu_idx, "]")] * map_s * mat_s
         
         max_vals <- 
-          ms_df[, "beta_max_intercept"] +
+          ms_df[, "beta_max_intercept_marg"] +
           ms_df[, "beta_max_depth"]   * depth_s +
           ms_df[, "beta_max_clay"]    * clay_s +
           ms_df[, "beta_max_nitrogen"]* nit_s +
@@ -4565,167 +4384,103 @@ predictions <-
   })
 
 #—— now plot! ——————————————————————————————————————————————
+# Combined figure (Nature 1.5 column, 120 x 135 mm; text 6-7 pt):
+#   A-D  percent change in SOC density at 15 cm over time (age_out, as in
+#        Extended Data Table 2), natural regrowth and, for cropland, active
+#        restoration; rug, oldest age of each restored profile; 0-100%
+#   E-L  SOC density of restored (100 yr) and agricultural land along each
+#        environmental gradient, cropland (E-H) and pasture (I-L)
+#   M-P  percent change in SOC at 100 yr along each gradient
 
-# 1. panel definitions
-env_list <- list(
-  list(key = "Mean annual\ntemperature (°C)", var = "Mean annual\ntemperature (°C)"),
-  list(key = "Mean annual\nprecipitation (mm)", var = "Mean annual\nprecipitation (mm)"),
-  list(key = "Clay content\n(g/kg)",                var = "Clay content\n(g/kg)"),
-  list(key = "Soil nitrogen\n(mg/kg)",         var = "Soil nitrogen\n(mg/kg)")
-)
+oc <- "#d95f02"; pc <- "#7570b3"; ink <- "grey25"
+xlab_env <- c("Temperature (°C)", "Precipitation (mm)", "Clay (g/kg)", "Soil nitrogen (g/kg)")
+xt  <- list(c(6, 12, 18, 24), c(500, 1000, 1500, 2000), c(150, 225, 300, 375), c(1500, 3000, 4500, 6000))
+xtl <- list(xt[[1]], xt[[2]], xt[[3]], c("1.5", "3.0", "4.5", "6.0"))
+trj <- list(list(n = 2, a = 1,  s = "C", e = "F", t = expression("Cropland" %->% "forest"), c = oc),
+            list(n = 4, a = 3,  s = "C", e = "O", t = expression("Cropland" %->% "open"),   c = oc),
+            list(n = 6, a = NA, s = "P", e = "F", t = expression("Pasture" %->% "forest"),  c = pc),
+            list(n = 8, a = NA, s = "P", e = "O", t = expression("Pasture" %->% "open"),    c = pc))
+fs   <- function(pt) pt / 7                       # cex for a point size, base 7 pt
+band <- function(x, lo, hi, col) polygon(c(x, rev(x)), c(lo, rev(hi)), col = adjustcolor(col, 0.22), border = NA)
+lab  <- function(i, top) text(grconvertX(0, "nfc", "user"), grconvertY(top, "npc", "user"), LETTERS[i],
+                              font = 2, cex = fs(8), adj = c(0, 0.5), xpd = NA)
+leg  <- function(pos, ...) legend(pos, ..., bty = "n", cex = fs(6), seg.len = 2.6, x.intersp = 0.4, y.intersp = 0.9,
+                                  inset = c(0, 0), xpd = NA)
+ax   <- function(side, at, labels) axis(side, at = at, labels = labels, cex.axis = fs(6), lwd = 0.5, lwd.ticks = 0.5,
+                                        tcl = -0.2, mgp = c(1, 0.15, 0), las = 1, gap.axis = 0)
+fig_w <- 120 / 25.4; fig_h <- 135 / 25.4
 
-env_vars   <- c("mat","map","clay","nitrogen")
-env_labs   <- c("Mean annual\ntemperature (°C)",
-                "Mean annual\nprecipitation (mm)",
-                "Clay content\n(g/kg)",
-                "Soil nitrogen\n(mg/kg)")
-
-# 2. force y–limits 0–100
-ylims <- c(0, 10)
-
-# 3. open device and do 3×4 panels, with generous bottom margin for x–labels
-for (dev_type in c("png", "pdf")) {
-  if (dev_type == "png")
-    png(file = "./figures/c_dens_and_deficits_marginal.png", width = 7.5, height = 6.5, units = "in", res = 440)
-  else
-    pdf(file = "./figures/c_dens_and_deficits_marginal.pdf", width = 7.5, height = 6.5)
-  par(mfrow = c(3,4))
-  
-  for(row in 1:3) {
-    if(row == 1) par(mar = c(1, 3.5, 4, 0.5) + 0.1)
-    
-    if(row == 2) par(mar = c(3, 3.5, 2, 0.5) + 0.1)
-    
-    if(row == 3) par(mar = c(5, 3.5, 0, 0.5) + 0.1)
-    
-    for(col in 1:4) {
-      key <- env_labs[col]
-      
-      # select data depending on row
-      if (row == 1) {
-        LU   <- "Cropland";     mycol <- "#d95f02"
-        dfv  <- subset(predictions, var == key & lu == LU)
-        dfv  <- dfv[order(dfv$original), ]
-        y1   <- dfv$vals_100_median
-        lo1  <- dfv$vals_100_lower
-        hi1  <- dfv$vals_100_upper
-        y2   <- dfv$init_vals_median
-        lo2  <- dfv$init_vals_lower
-        hi2  <- dfv$init_vals_upper
-        x    <- dfv$original
-        ylims <- range(c(lo1, hi1, lo2, hi2))
-        
-      } else if (row == 2) {
-        LU   <- "Pasture";      mycol <- "#7570b3"
-        dfv  <- subset(predictions, var == key & lu == LU)
-        dfv  <- dfv[order(dfv$original), ]
-        y1   <- dfv$vals_100_median
-        lo1  <- dfv$vals_100_lower
-        hi1  <- dfv$vals_100_upper
-        y2   <- dfv$init_vals_median
-        lo2  <- dfv$init_vals_lower
-        hi2  <- dfv$init_vals_upper
-        x    <- dfv$original
-        ylims <- range(c(lo1, hi1, lo2, hi2))
-        
-      } else {
-        # row 3: restoration potential
-        dfC  <- subset(predictions, var == key & lu == "Cropland") %>% arrange(original)
-        dfP  <- subset(predictions, var == key & lu == "Pasture")  %>% arrange(original)
-        x    <- dfC$original
-        yC   <- dfC$vals_restoration_median
-        loC  <- dfC$vals_restoration_lower
-        hiC  <- dfC$vals_restoration_upper
-        yP   <- dfP$vals_restoration_median
-        loP  <- dfP$vals_restoration_lower
-        hiP  <- dfP$vals_restoration_upper
-        ylims <- range(c(loC, hiC, loP, hiP))
+draw_combined <- function() {
+  # Margins in lines: wide left margin in column 1 only; widths and heights set so all plot areas match
+  ci <- 7 * 1.2 / 72; lm <- function(j) if (j == 1) 2.6 else 0.9; rm <- 0.75
+  m_top <- c(1.5, 0.8, 0.8, 0.8); m_bot <- c(1.9, 0.45, 0.45, 2.05)
+  wid <- (sapply(1:4, lm) + rm) * ci; pw <- (fig_w - sum(wid)) / 4
+  hgt <- (m_top + m_bot) * ci; gap <- 0.09; ph <- (fig_h - sum(hgt) - gap) / 4
+  layout(matrix(c(1:4, rep(0, 4), 5:16), ncol = 4, byrow = TRUE), widths = pw + wid,
+         heights = c(ph + hgt[1], gap, ph + hgt[2:4]))
+  par(oma = c(0, 0, 0, 0), ps = 7, cex = 1, lwd = 0.5)
+  k <- 0
+  for (j in 1:4) {
+    p <- trj[[j]]; k <- k + 1
+    par(mar = c(m_bot[1], lm(j), m_top[1], rm))
+    plot(NA, xlim = c(0, 100), ylim = c(0, 100), axes = FALSE, xlab = "", ylab = "", xaxs = "i", yaxs = "i")
+    ax(1, seq(0, 100, 25), TRUE); ax(2, c(0, 50, 100), j == 1)
+    band(age_out$age, age_out[[sprintf("depth_avg_%d_lo", p$n)]], age_out[[sprintf("depth_avg_%d_hi", p$n)]], p$c)
+    lines(age_out$age, age_out[[sprintf("depth_avg_%d_med", p$n)]], col = p$c, lwd = 1.2)
+    if (!is.na(p$a)) {
+      lines(age_out$age, age_out[[sprintf("depth_avg_%d_med", p$a)]], col = p$c, lwd = 1, lty = 2)
+      for (q in c("lo", "hi")) lines(age_out$age, age_out[[sprintf("depth_avg_%d_%s", p$a, q)]], col = p$c, lwd = 0.5, lty = 2)
+    }
+    rug_vals <- final_dat %>% filter(lu_start == p$s, lu_end == p$e) %>%
+      group_by(final_profile_id) %>% summarise(max_age = max(AGE, na.rm = TRUE)) %>% pull(max_age)
+    rug(pmin(rug_vals, 100), ticksize = 0.04, col = adjustcolor(p$c, 0.35), lwd = 0.4)
+    mtext(p$t, side = 3, line = 0.3, cex = fs(7))
+    mtext("Years since restoration", side = 1, line = 0.95, cex = fs(6))
+    if (j == 1) {
+      mtext("SOC change (%)", side = 2, line = 1.45, cex = fs(7), las = 0)
+      leg("topleft", c("Passive", "Active"), lty = c(1, 2), lwd = c(1.2, 1), col = ink)
+    }
+    lab(k, 1 + m_top[1] * ci / ph * 0.75)
+  }
+  for (row in 2:4) for (j in 1:4) {
+    k <- k + 1
+    par(mar = c(m_bot[row], lm(j), m_top[row], rm))
+    dfv <- subset(predictions, var == env_labels[j])
+    cr <- dfv[dfv$lu == "Cropland", ]; cr <- cr[order(cr$original), ]
+    pa <- dfv[dfv$lu == "Pasture", ];  pa <- pa[order(pa$original), ]
+    plot(NA, xlim = range(cr$original), ylim = if (row < 4) c(0, 5) else c(-25, 150), axes = FALSE, xlab = "", ylab = "",
+         xaxs = "i", yaxs = "i")
+    ax(1, xt[[j]], if (row == 4) xtl[[j]] else FALSE)
+    if (row < 4) {
+      ax(2, c(0, 2, 4), j == 1)
+      d <- if (row == 2) cr else pa; col <- if (row == 2) oc else pc
+      band(d$original, d$init_vals_lower, d$init_vals_upper, col); lines(d$original, d$init_vals_median, col = col, lwd = 1.2, lty = 3)
+      band(d$original, d$vals_100_lower, d$vals_100_upper, col);   lines(d$original, d$vals_100_median, col = col, lwd = 1.2)
+      if (j == 1) {
+        mtext("Soil C density", side = 2, line = 1.45, cex = fs(7), las = 0)
+        leg("topright", c("Restored", if (row == 2) "Cropland" else "Pasture"), lty = c(1, 3), lwd = 1.2, col = col)
       }
-      
-      # Instead, set ylims manually to be the same by row
-      if(row == 1) ylims <- c(0, 5)
-      if(row == 2) ylims <- c(0, 5)
-      if(row == 3) ylims <- c(0, 350)
-      
-      # draw empty frame
-      plot(x, x, type = "n", ylim = ylims,
-           xlab = "",
-           ylab = "",
-           axes = FALSE, frame = FALSE)
-      mtext(if(row == 3) key else "",
-            line = 3.5,
-            side = 1,
-            cex = 0.8)
-      
-      mtext(if(col == 1) {
-        if(row < 3) "Soil C density" else "Restoration potential (%)"
-      } else "",
-      line = 2.5,
-      side = 2,
-      cex = 0.8)
-      
-      ii <- ifelse(row == 1 & col == 1, 1, ii)
-      add_label(LETTERS[ii])
-      ii <- ii + 1
-      
-      
-      # y‐axis ticks & labels only on col 1
-      axis(2, las = 1)
-      
-      # x‐axis ticks & labels only on row 3
-      axis(1)
-      
-      # plot data
-      if (row < 3) {
-        # 100‐yr ribbon + solid line
-        polygon(c(x, rev(x)), c(lo1, rev(hi1)),
-                col = adjustcolor(mycol, alpha.f = 0.2), border = NA, xpd = T)
-        lines(x, y1, col = mycol, lwd = 2, lty = 1)
-        # init ribbon + dashed line
-        polygon(c(x, rev(x)), c(lo2, rev(hi2)),
-                col = adjustcolor(mycol, alpha.f = 0.2), border = NA, xpd = T)
-        lines(x, y2, col = mycol, lwd = 2, lty = 2)
-        
-        # legend in first panel
-        if (row == 1 && col == 1) {
-          legend("topright",
-                 legend = c("Restored", "Cropland"),
-                 lty    = c(1,2), lwd = 2,
-                 col = "#d95f02",
-                 bty    = "n", inset = 0.02)
-        }
-        
-        # legend in first panel
-        if (row == 2 && col == 1) {
-          legend("topright",
-                 legend = c("Restored", "Pasture"),
-                 lty    = c(1,2), lwd = 2,
-                 col = "#7570b3",
-                 bty    = "n", inset = 0.02)
-        }
-        
-      } else {
-        # row 3: restoration potential CI + lines for both LU
-        # Cropland
-        polygon(c(x, rev(x)), c(loC, rev(hiC)),
-                col = adjustcolor("#d95f02", alpha.f = 0.2), border = NA, xpd = T)
-        lines(x, yC, col = "#d95f02", lwd = 2, lty = 1)
-        # Pasture
-        polygon(c(x, rev(x)), c(loP, rev(hiP)),
-                col = adjustcolor("#7570b3", alpha.f = 0.2), border = NA, xpd = T)
-        lines(x, yP, col = "#7570b3", lwd = 2, lty = 1)
-        
-        # legend in first bottom panel
-        if (col == 1) {
-          legend("topright",
-                 legend = c("Cropland", "Pasture"),
-                 col   = c("#d95f02", "#7570b3"),
-                 lwd   = 2, bty = "n", inset = 0.02)
-        }
+    } else {
+      ax(2, c(-25, 0, 50, 100, 150), if (j == 1) c("", 0, 50, 100, 150) else FALSE)
+      abline(h = 0, col = "grey75", lwd = 0.4)
+      band(cr$original, cr$vals_restoration_lower, cr$vals_restoration_upper, oc); lines(cr$original, cr$vals_restoration_median, col = oc, lwd = 1.2)
+      band(pa$original, pa$vals_restoration_lower, pa$vals_restoration_upper, pc); lines(pa$original, pa$vals_restoration_median, col = pc, lwd = 1.2)
+      mtext(xlab_env[j], side = 1, line = 0.95, cex = fs(6))
+      if (j == 1) {
+        mtext("SOC change (%)", side = 2, line = 1.45, cex = fs(7), las = 0)
+        leg("topleft", c("Cropland", "Pasture"), col = c(oc, pc), lwd = 1.2)
       }
     }
+    lab(k, 1 + 0.5 * ci / ph)
   }
-  
+}
+
+for (dev_type in c("png", "pdf")) {
+  if (dev_type == "png")
+    png(file = "./figures/SOC vs age and environment.png", width = fig_w, height = fig_h, units = "in", res = 600, pointsize = 7)
+  else
+    cairo_pdf(file = "./figures/SOC vs age and environment.pdf", width = fig_w, height = fig_h, pointsize = 7)
+  draw_combined()
   dev.off()
-  message("Saved ./figures/c_dens_and_deficits_marginal.", dev_type)
+  message("Saved ./figures/SOC vs age and environment.", dev_type)
 }

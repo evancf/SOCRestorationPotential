@@ -8,7 +8,7 @@
 #
 # Outputs:
 #   ./figures/env_joint_coverage_table.csv   — multivariate coverage table
-#   ./figures/env_density_combined.pdf/.png  — density figure (Extended Data)
+#   ./data_output/env_coverage_curves.rds    — density curves for Fig. 1 (03_bayes_analysis.R)
 #
 # This script is self-contained: it reads c_dat_analysis_ready.csv and
 # reconstructs c_dat and init_covars, avoiding dplyr conflicts that arise
@@ -35,12 +35,12 @@ c_dat <- c_dat %>%
                   as.factor() %>% as.numeric())
 
 c_dat$init_id <- c_dat %>%
-  dplyr::select(coord_id, depth_avg, Authors, Year) %>%
+  dplyr::select(coord_id, depth_avg, Authors, Year, lu_start) %>%
   apply(1, function(x) paste(x, collapse = "")) %>%
   as.factor() %>% as.numeric()
 
 c_dat$final_id <- c_dat %>%
-  dplyr::select(coord_id, depth_avg, Authors, Year, AGE, lu_end, MGMT) %>%
+  dplyr::select(coord_id, depth_avg, Authors, Year, lu_start, AGE, lu_end, MGMT) %>%
   apply(1, function(x) paste(x, collapse = "")) %>%
   as.factor() %>% as.numeric()
 
@@ -231,6 +231,7 @@ if (file.exists(raster_cache)) {
   message("Cache loaded — skipping raster extraction.")
 } else {
   message("No cache found — running full raster extraction (may take several minutes).")
+  set.seed(1)
   
   # ---------------------------------------------------------------------------
   # 3a. Cropland and pasture fraction rasters
@@ -247,14 +248,11 @@ if (file.exists(raster_cache)) {
   crop_frac_native <- crop_frac
   
   # ---------------------------------------------------------------------------
-  # 3b. Climate rasters — resample to native grid then aggregate
+  # 3b. Climate rasters (WorldClim V1, as in model fitting; amt.tif is °C × 10)
   # ---------------------------------------------------------------------------
   
-  wc_mat <- rast("./data_inputs/worldclim/climate/wc2.1_10m/wc2.1_10m_bio_1.tif")
-  wc_map <- rast("./data_inputs/worldclim/climate/wc2.1_10m/wc2.1_10m_bio_12.tif")
-  
-  wc_mat <- resample(wc_mat, crop_frac_native, method = "bilinear")
-  wc_map <- resample(wc_map, crop_frac_native, method = "bilinear")
+  wc_mat <- rast("./data_inputs/raster/via_gee/amt.tif") / 10
+  wc_map <- rast("./data_inputs/raster/via_gee/tap.tif")
   
   agg_fact     <- 10
   crop_frac    <- aggregate(crop_frac,    fact = agg_fact, fun = "mean", na.rm = TRUE)
@@ -488,142 +486,40 @@ message(sprintf(
   nrow(df_field_pasture_joint)))
 
 # =============================================================================
-# Section 5: Build density curves
-# =============================================================================
-
-make_density_df <- function(df_raster, df_field, raster_label, field_label) {
-  items <- list(list(d = df_raster, lbl = raster_label),
-                list(d = df_field,  lbl = field_label))
-  map_dfr(vars, function(v) {
-    map_dfr(items, function(item) {
-      vals    <- item$d[[v]];  wts <- item$d$weight
-      ok      <- !is.na(vals) & !is.na(wts)
-      src_rng <- range(vals[ok])
-      kd <- density(vals[ok],
-                    weights = wts[ok] / sum(wts[ok]),
-                    from = src_rng[1], to = src_rng[2],
-                    cut = 0, n = 512)
-      tibble(variable = var_labels[v],
-             source   = item$lbl,
-             x = kd$x, y = kd$y)
-    })
-  })
-}
-
-density_crop <- make_density_df(df_crop,    df_field_crop,
-                                "Global cropland",    "Cropland field sites")
-density_past <- make_density_df(df_pasture, df_field_pasture,
-                                "Global pasture",     "Pasture field sites")
-
-# =============================================================================
-# Section 6: Combined density figure
+# Section 5: Density curves for Fig. 1
 #
-# Cropland and pasture panels are stacked into a single figure for the
-# Extended Data. Each row shows one land-use type; columns show the four
-# predictor variables. Horizontal bars mark the 5–95% range of each
-# distribution.
+# For each variable: its distribution over global cropland and pasture
+# (each weighted by fractional cover, combined in proportion to their global
+# areas) and at the cropland and pasture field sites (unweighted), on a common
+# grid from the 0.1th to the 99.9th percentile over cropland and pasture.
 # =============================================================================
 
-colours_crop <- c("Global cropland"      = "#d95f02",
-                  "Cropland field sites" = "#1b9e77")
-colours_past <- c("Global pasture"       = "#7570b3",
-                  "Pasture field sites"  = "#1b9e77")
+area_of <- function(f) {
+  r <- rast(f)
+  global(r * cellSize(r, unit = "km"), "sum", na.rm = TRUE)[1, 1]
+}
+lu_area <- c(C = area_of("./data_inputs/raster/cropland_frac_2010_HYDE.tif"),
+             P = area_of("./data_inputs/raster/pasture_frac_2010_HYDE.tif"))
 
-# -----------------------------------------------------------------------------
-# 6a. 5–95% range bars
-# -----------------------------------------------------------------------------
-
-make_range_bars <- function(df_raster, raster_label, df_field, field_label) {
-  items <- list(list(d = df_raster, lbl = raster_label, yoff = -0.02),
-                list(d = df_field,  lbl = field_label,  yoff = -0.04))
-  map_dfr(vars, function(v) {
-    map_dfr(items, function(item) {
-      vals <- item$d[[v]];  wts <- item$d$weight
-      ok   <- !is.na(vals) & !is.na(wts)
-      q    <- wquantile(vals[ok], wts[ok], c(0.05, 0.95))
-      tibble(variable = factor(var_labels[v], levels = var_labels),
-             source   = item$lbl,
-             xmin = q[1], xmax = q[2],
-             yoff = item$yoff)
-    })
+coverage_curves <- map_dfr(vars, function(v) {
+  glob  <- list(C = df_crop, P = df_pasture)
+  x_all <- unlist(lapply(glob, function(d) d[[v]][!is.na(d[[v]])]))
+  rng   <- quantile(x_all, c(0.001, 0.999))
+  dens  <- function(x, w) density(x, weights = w / sum(w), from = rng[1], to = rng[2], n = 256)$y
+  farm  <- Reduce(`+`, lapply(c("C", "P"), function(s) {
+    d <- glob[[s]][!is.na(glob[[s]][[v]]), ]
+    lu_area[[s]] / sum(lu_area) * dens(d[[v]], d$weight)
+  }))
+  site  <- lapply(list(C = df_field_crop, P = df_field_pasture), function(d) {
+    x <- d[[v]][!is.na(d[[v]])]
+    dens(x, rep(1, length(x)))
   })
-}
-
-# -----------------------------------------------------------------------------
-# 6b. Single-panel plot function (one land-use type, 1 row x 4 cols)
-# -----------------------------------------------------------------------------
-
-make_plot <- function(density_df, range_df, colour_scale) {
-  density_df <- density_df %>%
-    mutate(variable = factor(variable, levels = var_labels),
-           source   = factor(source,   levels = names(colour_scale)))
-  range_df <- range_df %>%
-    mutate(variable = factor(variable, levels = var_labels),
-           source   = factor(source,   levels = names(colour_scale)))
-  
-  ymax_df <- density_df %>%
-    group_by(variable) %>%
-    summarise(ymax = max(y), .groups = "drop")
-  
-  range_df <- range_df %>%
-    left_join(ymax_df, by = "variable") %>%
-    mutate(y_bar = yoff * ymax)
-  
-  ggplot() +
-    geom_area(data = density_df,
-              aes(x = x, y = y, colour = source, fill = source),
-              alpha = 0.20, position = "identity") +
-    geom_line(data = density_df,
-              aes(x = x, y = y, colour = source),
-              linewidth = 0.8) +
-    geom_segment(data = range_df,
-                 aes(x = xmin, xend = xmax, y = y_bar, yend = y_bar,
-                     colour = source),
-                 linewidth = 1.5, lineend = "round") +
-    geom_segment(data = range_df,
-                 aes(x = xmin, xend = xmin,
-                     y = y_bar - 0.004 * ymax,
-                     yend = y_bar + 0.004 * ymax,
-                     colour = source),
-                 linewidth = 0.8) +
-    geom_segment(data = range_df,
-                 aes(x = xmax, xend = xmax,
-                     y = y_bar - 0.004 * ymax,
-                     yend = y_bar + 0.004 * ymax,
-                     colour = source),
-                 linewidth = 0.8) +
-    # ncol = 4: one row of 4 panels, each with fully independent scales
-    facet_wrap(~ variable, ncol = 4, scales = "free") +
-    scale_colour_manual(values = colour_scale, name = NULL) +
-    scale_fill_manual(  values = colour_scale, name = NULL) +
-    coord_cartesian(clip = "off") +
-    labs(x = NULL, y = "Density") +
-    theme_bw(base_size = 11) +
-    theme(legend.position  = "bottom",
-          strip.background = element_rect(fill = "grey92"),
-          panel.grid.minor = element_blank())
-}
-
-# -----------------------------------------------------------------------------
-# 6c. Build panels and stack with cowplot (no panel labels)
-#
-# Each land-use panel carries its own legend directly beneath it, matching
-# the previous two-panel design but now with 4 columns per row.
-# -----------------------------------------------------------------------------
-
-ranges_crop <- make_range_bars(df_crop,    "Global cropland",
-                               df_field_crop,    "Cropland field sites")
-ranges_past <- make_range_bars(df_pasture, "Global pasture",
-                               df_field_pasture, "Pasture field sites")
-
-p_crop <- make_plot(density_crop, ranges_crop, colours_crop)
-p_past <- make_plot(density_past, ranges_past, colours_past)
-
-p_combined <- cowplot::plot_grid(p_crop, p_past, ncol = 1)
-
-ggsave("./figures/env_density_combined.pdf", p_combined, width = 10, height = 5)
-ggsave("./figures/env_density_combined.png", p_combined, width = 10, height = 5, dpi = 300)
-message("Combined density figure written to ./figures/env_density_combined.pdf/.png")
+  tibble(variable = v, x = seq(rng[1], rng[2], length.out = 256),
+         farmland = farm, cropland_sites = site$C, pasture_sites = site$P)
+})
+dir.create("./data_output", showWarnings = FALSE)
+saveRDS(coverage_curves, "./data_output/env_coverage_curves.rds")
+message("Density curves for Fig. 1 written to ./data_output/env_coverage_curves.rds")
 
 # =============================================================================
 # Section 7: Joint (multivariate) coverage table

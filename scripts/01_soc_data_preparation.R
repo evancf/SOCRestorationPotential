@@ -21,14 +21,13 @@
 #
 # INPUTS
 # ------
-#   ./data_inputs/Global_data_cleaned_region_260311.xlsx
+#   ./data_inputs/Global_data_cleaned_region_261111b.xlsx
 #   ./data_inputs/missing_lu_end.csv
-#   ./data_inputs/raster/cru_ts4.06.2011.2020.tmp.dat.nc
-#   ./data_inputs/raster/cru_ts4.06.2011.2020.pre.dat.nc
+#   ./data_inputs/raster/via_gee/amt.tif, tap.tif  (WorldClim V1 bio01, bio12)
 #   ./data_inputs/raster/via_gee/bdod_*_mean.tif   (5 depth layers)
 #   ./data_inputs/raster/via_gee/clay_*_mean.tif   (6 depth layers)
 #   ./data_inputs/raster/via_gee/nitrogen_*_mean.tif (6 depth layers)
-#   ./data_inputs/raster/gmia_plus_0.1.tif
+#   ./data_inputs/raster/via_gee/gmia_plus_0.1.tif
 #
 # OUTPUTS
 # -------
@@ -120,8 +119,8 @@
 #
 #   lu_start / lu_end  — both derived from LUC, which is written as-is
 #   Region             — single label fix; LUC encodes no regional grouping
-#   MAT / MAP          — _source columns distinguish published vs. CRU values;
-#                        raw values are NA (not overwritten) where CRU fills in
+#   MAT / MAP          — _source columns distinguish published vs. WorldClim values;
+#                        raw values are NA (not overwritten) where WorldClim fills in
 #
 # =============================================================================
 # BULK DENSITY COLUMN GUIDE (in c_dat_analysis_ready.csv)
@@ -170,7 +169,6 @@ ipak <- function(pkg){
 }
 ipak(c("tidyverse", "sf", "stars",   # spatial tools used for covariate extraction
        "openxlsx",                    # read raw Excel workbook
-       "cruts",                       # convert CRU netCDF climate data to rasters
        "raster",                      # raster::extract() for BD and MAT/MAP
        "lme4"))                       # mixed models for BD gap-filling
 
@@ -181,7 +179,7 @@ ipak(c("tidyverse", "sf", "stars",   # spatial tools used for covariate extracti
 
 # The raw workbook contains one observation per row, where each row represents
 # a single depth interval from a paired (reference / restoration) comparison.
-filename <- "./data_inputs/Global_data_cleaned_region_260311.xlsx"
+filename <- "./data_inputs/Global_data_cleaned_region_261111b.xlsx"
 df <- read.xlsx(filename, sheet = 1, startRow = 1) %>% as.data.frame()
 
 # ── Step 1: rename the four duplicate SD/SE column pairs by position ──────────
@@ -229,7 +227,8 @@ required_cols <- c("MAT", "MAP", "LUC", "depth", "MGMT",
                    "Ctrl_BD_SD", "Ctrl_BD_SE",
                    "Aban_C_SD",  "Aban_C_SE",
                    "Aban_BD_SD", "Aban_BD_SE",
-                   "Title", "Authors", "Year", "Region")
+                   "Title", "Authors", "Year", "Region",
+                   "ref_not_cultivated", "ref_years_out_of_cultivation")
 missing_cols <- setdiff(required_cols, colnames(df))
 if (length(missing_cols) > 0) {
   stop("After renaming, the following expected columns are missing:\n  ",
@@ -245,6 +244,13 @@ if (length(missing_cols) > 0) {
 # =============================================================================
 # Each exclusion is documented with the reason supplied by the original data
 # curators.
+
+# Longest time (years) the reference plot may have been out of cultivation when sampled.
+# MAX_YEARS_OUT=Inf writes the unfiltered table (c_dat_analysis_ready_refInf.csv) from which
+# 07 builds the reference-filter sensitivity runs.
+max_years_out <- as.numeric(Sys.getenv("MAX_YEARS_OUT", "5"))
+out_sfx <- if (max_years_out == 5) "" else paste0("_ref", max_years_out)
+df <- subset(df, !ref_not_cultivated | ref_years_out_of_cultivation <= max_years_out)
 
 # Study excluded: SOC data are not properly matched between paired plots
 df <- subset(df,
@@ -270,12 +276,15 @@ df <- subset(df,
 # A small number of studies reported cumulative depth stocks (e.g., 0–60 cm)
 # rather than incremental interval stocks (e.g., 20–60 cm).  The corrections
 # below convert cumulative values to incremental ones by subtraction.
+# Each correction assumes the study's row layout, so it stops if the title
+# no longer matches.
 
 # Study: "Land-use change and management effects on carbon sequestration in soils
 # of Russia's South Taiga zone"
 # Reported as 0–20 and 0–60; corrected to 0–20 and 20–60.
-title1 <- "Land‐use change and management effects on carbon sequestration in soils of Russia's South Taiga zone"
+title1 <- "Land‐use change and management effects on carbon sequestration in soils of Russia\u2019s South Taiga zone"
 tdf1 <- subset(df, Title == title1)
+stopifnot(nrow(tdf1) == 12)
 tdf1[c(2,4,6,8,10,12), "Ctrl_stock"] <-
   as.double(tdf1[c(2,4,6,8,10,12), "Ctrl_stock"]) - as.double(tdf1[c(1,3,5,7,9,11), "Ctrl_stock"])
 tdf1[c(2,4,6,8,10,12), "Aban_stock"] <-
@@ -289,6 +298,7 @@ df[which(df$Title == title1), ] <- tdf1
 # Reported as 0–10, 10–20, 0–60; corrected to 0–10, 10–20, 20–60.
 title2 <- "Changes in Physical Properties and Carbon Stocks of Gray Forest Soils in the Southern Part of Moscow Region during Postagrogenic Evolution"
 tdf2 <- subset(df, Title == title2)
+stopifnot(nrow(tdf2) == 12)
 tdf2[c(3,6,9,12), "Ctrl_stock"] <-
   as.double(tdf2[c(3,6,9,12), "Ctrl_stock"]) -
   as.double(tdf2[c(1,4,7,10), "Ctrl_stock"]) -
@@ -306,6 +316,7 @@ df[which(df$Title == title2), ] <- tdf2
 # 20–50 by subtracting the 0–20 values.
 title3 <- "Self-restoration of post-agrogenic chernozems of Russia: Soil development, carbon stocks, and dynamics of carbon pools"
 tdf3 <- subset(df, Title == title3)
+stopifnot(nrow(tdf3) == 8)
 tdf3[c(1,2,3,4), "Ctrl_stock"] <-
   as.double(tdf3[c(1,2,3,4), "Ctrl_stock"]) - as.double(tdf3[c(5,6,7,8), "Ctrl_stock"])
 tdf3[c(1,2,3,4), "Aban_stock"] <-
@@ -544,6 +555,7 @@ for (i in seq_len(nrow(distinct(df, Year, Title,
 # general algorithm above
 title_manual <- "Tree species and time since afforestation drive soil C and N mineralization on former cropland"
 temp_df_m  <- subset(df, Title == title_manual)
+stopifnot(nrow(temp_df_m) == 30)
 temp_obs_m <- temp_df_m$obs
 seq_ID_m   <- max_ID + c(rep(seq_len(8), times = 2), 8L + rep(seq_len(7), times = 2))
 df$Profile_ID[temp_obs_m] <- seq_ID_m
@@ -563,9 +575,11 @@ df[is.na(df$Ctrl_BD), ]$Ctrl_BD.units <- NA
 df[is.na(df$Aban_BD), ]$Aban_BD.units <- NA
 
 # Harmonise SOC/SOM/stock unit labels
-df[df$Units %in% c("g/kg","mg/g","g kg\u20131","g kg-1","mg g-1"), ]$Units <- "g/kg"
+df[df$Units %in% c("g/kg","mg/g","g kg\u20131","g kg-1","mg g-1","g C/kg soil"), ]$Units <- "g/kg"
+df[df$Units %in% c("dag/kg"), ]$Units <- "%"
 df[df$Units %in% c("Mg ha-1","Mg ha\u20131","Mg/ha","t/ha","tons/ha","t ha-1"), ]$Units <- "Mg/ha"
-df[df$Units %in% c("kg/m²","kg/m2","kg/m3","mg/cm3","kg/(m²*15cm)","kg m\u20132","kg C m-2","kg m-2","kg m-3"), ]$Units <- "kg/m2"
+df[df$Units %in% c("kg/m²","kg/m2","kg/(m²*15cm)","kg m\u20132","kg C m-2","kg m-2"), ]$Units <- "kg/m2"
+df[df$Units %in% c("kg/m3","mg/cm3","kg m-3"), ]$Units <- "kg/m3"   # volumetric density of the interval
 df[df$Units %in% c("g/m²","g C m-2","g m-2"), ]$Units <- "g/m2"
 
 # Stocks reported in the SOM column (wrong_unit profiles) are moved to the
@@ -585,7 +599,7 @@ wrong_unit_obs <- which(
         wrong_unit <- c(wrong_unit, kprofile)
       }
       if (TRUE %in% measurements[, c("Ctrl_stock","Aban_stock")] &&
-          TRUE %in% !(profile_df$Units %in% c("Mg/ha","kg/m2","kg/ha","g/m2"))) {
+          TRUE %in% !(profile_df$Units %in% c("Mg/ha","kg/m2","kg/m3","kg/ha","g/m2"))) {
         wrong_unit <- c(wrong_unit, kprofile)
       }
     }
@@ -604,38 +618,40 @@ df <- df %>% mutate(obs = row_number())   # refresh observation IDs
 
 
 # =============================================================================
-# SECTION 9 — EXTRACT CLIMATE COVARIATES (MAT, MAP) FROM CRU
+# SECTION 9 — EXTRACT CLIMATE COVARIATES (MAT, MAP) FROM WORLDCLIM
 # =============================================================================
 # Original study-reported values are preferred; raster values fill gaps.
-# A _source column records the origin of each value.
+# A _source column records the origin of each value. The fill uses WorldClim V1
+# (bio01, bio12), the layers 04 and 05 use for the maps, so filled sites and map
+# pixels share one climatology. Points just off the grid (coast) take the mean
+# within 5, then 25 km.
 
 # Build a SpatialPointsDataFrame for raster::extract()
 points <- dplyr::select(df, obs, LAT, LONG)
 coordinates(points) <- c("LONG", "LAT")
 
-# MAT — CRU TS 4.06 mean monthly temperature, averaged 2012–2020
-temp_nc <- cruts2raster("./data_inputs/raster/cru_ts4.06.2011.2020.tmp.dat.nc",
-                        timeRange = c("2012-01-01", "2020-12-31"))
-mat_raster <- mean(temp_nc)
-mat_extracted <- data.frame(obs = points$obs,
-                            mat = raster::extract(mat_raster, points))
-df$MAT_source <- ifelse(is.na(df$MAT), "cru_ts", "original_study")
-df$MAT        <- ifelse(is.na(df$MAT), mat_extracted$mat, df$MAT)
-rm(temp_nc, mat_raster, mat_extracted)
+extract_buffered <- function(r, pts, buf_m = c(5000, 25000)) {
+  v <- raster::extract(r, pts)
+  for (b in buf_m) {
+    na <- is.na(v)
+    if (any(na)) v[na] <- raster::extract(r, pts[na, ], buffer = b, fun = mean, na.rm = TRUE)
+  }
+  v
+}
 
-# MAP — CRU TS 4.06 total monthly precipitation, summed then averaged to
-# annual (divide by 9 for the 9-year 2012–2020 window)
-prec_nc  <- cruts2raster("./data_inputs/raster/cru_ts4.06.2011.2020.pre.dat.nc",
-                         timeRange = c("2012-01-01", "2020-12-31"))
-map_raster <- sum(prec_nc)
-map_extracted <- data.frame(obs = points$obs,
-                            map = raster::extract(map_raster, points))
-df$MAP_source <- ifelse(is.na(df$MAP), "cru_ts", "original_study")
-df$MAP        <- ifelse(is.na(df$MAP), map_extracted$map / 9, df$MAP)
-rm(prec_nc, map_raster, map_extracted)
+# MAT — WorldClim bio01, stored as °C × 10
+mat_wc <- extract_buffered(raster("./data_inputs/raster/via_gee/amt.tif"), points) / 10
+df$MAT_source <- ifelse(is.na(df$MAT), "worldclim", "original_study")
+df$MAT        <- ifelse(is.na(df$MAT), mat_wc, df$MAT)
 
-message("MAT missing after CRU fill: ", sum(is.na(df$MAT)))
-message("MAP missing after CRU fill: ", sum(is.na(df$MAP)))
+# MAP — WorldClim bio12, mm
+map_wc <- extract_buffered(raster("./data_inputs/raster/via_gee/tap.tif"), points)
+df$MAP_source <- ifelse(is.na(df$MAP), "worldclim", "original_study")
+df$MAP        <- ifelse(is.na(df$MAP), map_wc, df$MAP)
+rm(mat_wc, map_wc)
+
+message("MAT missing after WorldClim fill: ", sum(is.na(df$MAT)))
+message("MAP missing after WorldClim fill: ", sum(is.na(df$MAP)))
 
 
 # =============================================================================
@@ -732,7 +748,7 @@ if (any(d == 60))
   bd_vals[d == 60] <- (extract_bd_buffered(bd_rasters[["30_60"]],  points[d == 60, ]) +
                          extract_bd_buffered(bd_rasters[["60_100"]], points[d == 60, ])) / 2
 
-# SoilGrids bdod is stored as cg/dm³ (= kg/m³); divide by 100 to get g/cm³
+# SoilGrids bdod is stored as cg/cm³; divide by 100 to get g/cm³
 bd.df <- data.frame(obs = df$obs, depth_avg = df$depth_avg,
                     bd_SG = bd_vals / 100)
 rm(bd_rasters, bd_vals, d)
@@ -809,7 +825,7 @@ df_sf$nitrogen <- as.numeric(sapply(seq_len(nrow(df_sf_tbl)), function(x)
 # ── 10e. Extract irrigation (GMIA) ───────────────────────────────────────────
 # The GMIA raster has been pre-augmented by 0.1 to allow log-transformation.
 df_sf$irrigation <- extract_stars_buffered(
-  "./data_inputs/raster/gmia_plus_0.1.tif", df_sf)
+  "./data_inputs/raster/via_gee/gmia_plus_0.1.tif", df_sf)
 
 # Add all spatial covariates to df, explicitly coercing to atomic numeric to
 # prevent list-column propagation from sf subsetting operations above.
@@ -1159,7 +1175,7 @@ message("Aban_BD NAs remaining after gap-fill: ", sum(is.na(df$Aban_BD)))
 # Save model objects so diagnostics can be re-run without rerunning this script
 save(bd.df, ctrl_bd_mod, aban_bd_mod,
      ctrl_bd_problematic, aban_bd_problematic, my_transform,
-     file = "./data_inputs/bd_validation_inputs.rda")
+     file = sub(".rda", paste0(out_sfx, ".rda"), "./data_inputs/bd_validation_inputs.rda", fixed = TRUE))
 
 
 # =============================================================================
@@ -1178,6 +1194,9 @@ df[df$Units == "g/m2",  c("Ctrl_stock","Aban_stock", var_columns)] <-
   0.01  * df[df$Units == "g/m2",   c("Ctrl_stock","Aban_stock", var_columns)]
 df[df$Units == "kg/ha", c("Ctrl_stock","Aban_stock", var_columns)] <-
   0.001 * df[df$Units == "kg/ha",  c("Ctrl_stock","Aban_stock", var_columns)]
+# kg/m³ (= mg/cm³) × D (cm) / 10 = Mg/ha
+df[df$Units == "kg/m3", c("Ctrl_stock","Aban_stock", var_columns)] <-
+  df$D[df$Units == "kg/m3"] / 10 * df[df$Units == "kg/m3", c("Ctrl_stock","Aban_stock", var_columns)]
 
 # Convert SOC/SOM concentrations to g/kg
 df[df$Units == "%",     c("Ctrl_SOC","Aban_SOC","Ctrl_SOM","Aban_SOM", var_columns)] <-
@@ -1366,8 +1385,8 @@ rownames(sc_df) <- sc_df$var
 
 c_dat_csv <- c_dat %>% dplyr::select(-any_of(c("depth", "LUC_sep")))
 
-write.csv(c_dat_csv, "./data_inputs/c_dat_analysis_ready.csv", row.names = FALSE)
-write.csv(sc_df,     "./data_inputs/sc_df.csv",                row.names = TRUE)
+write.csv(c_dat_csv, sub(".csv", paste0(out_sfx, ".csv"), "./data_inputs/c_dat_analysis_ready.csv", fixed = TRUE), row.names = FALSE)
+write.csv(sc_df,     sub(".csv", paste0(out_sfx, ".csv"), "./data_inputs/sc_df.csv", fixed = TRUE), row.names = TRUE)
 
 message("Wrote ./data_inputs/c_dat_analysis_ready.csv  (",
         nrow(c_dat_csv), " rows, ", ncol(c_dat_csv), " columns)")
@@ -1381,3 +1400,10 @@ message("  (d) orig BD available    : ",
         sum(!is.na(c_dat_csv$Ctrl_c_dens_av_orig_bd) &
               !is.na(c_dat_csv$Aban_c_dens_av_orig_bd), na.rm = TRUE),
         " rows (both Ctrl and Aban BD_raw non-NA)")
+# Bulk-density shares reported in the Methods: records computed from concentration whose
+# bulk density was not reported, and further records whose reported value was flagged as implausible
+uses_bd    <- is.na(c_dat_csv$Ctrl_stock) & is.na(c_dat_csv$Aban_stock)
+bd_absent  <- uses_bd & (is.na(c_dat_csv$Ctrl_BD_raw) | is.na(c_dat_csv$Aban_BD_raw))
+bd_flagged <- uses_bd & !bd_absent & (c_dat_csv$Ctrl_BD_problematic %in% TRUE | c_dat_csv$Aban_BD_problematic %in% TRUE)
+message(sprintf("BD gap-filled: %.1f%% of records not reported, a further %.1f%% flagged as implausible",
+                100 * mean(bd_absent), 100 * mean(bd_flagged)))

@@ -108,7 +108,7 @@ ipak("terra")
 out_dir <- "./data_inputs/raster/cmip6/ssp370_2050"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# All nine GCMs available for SSP3-7.0 at 10-minute resolution
+# The 11 GCMs available for SSP3-7.0 at 10-minute resolution
 gcms <- c(
   "ACCESS-CM2", "BCC-CSM2-MR", "CMCC-ESM2", "EC-Earth3-Veg",
   "GISS-E2-1-G", "INM-CM5-0", "IPSL-CM6A-LR",
@@ -469,7 +469,7 @@ if(!"clay_0_5cm_mean.tif" %in% list.files()){
         via = "drive",
         dsn = "clay_0_5cm_mean.tif")
     # Now save a projected file
-    merge_project_gee_rasters(clay_mean_raster)
+    merge_project_gee_rasters(clay_0_5cm_mean_raster)
 }
 
 if(!"clay_5_15cm_mean.tif" %in% list.files()){
@@ -741,7 +741,7 @@ if(!"pasture_sedac.tif" %in% list.files()){
 # This is FAO's 5 minute resolution map of areas equipped for irrigation
 setwd(topwd)
 setwd("./data_inputs/raster/")
-if(!"gmia.tif" %in% list.files()){
+if(!"gmia.tif" %in% list.files("via_gee")){
   irrigation_url <- "https://firebasestorage.googleapis.com/v0/b/fao-aquastat.appspot.com/o/GIS%2Fgmia_v5_aei_pct_asc.zip?alt=media&token=e448ce53-296f-4756-90c1-75c87f74e569"
   download_file <- "gmia_v5_aei_pct_asc.zip"
   download.file(irrigation_url, download_file)
@@ -750,12 +750,12 @@ if(!"gmia.tif" %in% list.files()){
   irrigation_raster <- rast(irrigation_path)
   irrigation_resampled_raster <- resample(irrigation_raster, aban_frac_terra)
   terra::writeRaster(irrigation_resampled_raster,
-                     "gmia.tif",
+                     "via_gee/gmia.tif",
                      overwrite = T)
   
   # Also want a irrigation+0.1 raster to facilitate log transformation later
   terra::writeRaster(irrigation_resampled_raster + 0.1,
-                     "gmia_plus_0.1.tif",
+                     "via_gee/gmia_plus_0.1.tif",
                      overwrite = T)
 }
 
@@ -958,9 +958,13 @@ if(!"treecover2000.tif" %in% list.files()){
 # https://www.pnas.org/doi/10.1073/pnas.1706103114
 # https://github.com/whrc/Soil-Carbon-Debt/tree/master/OCD
 
-# Xu et al. 2026 in ./data_inputs/raster/CCIBM and SBM
+# Aboveground biomass recovery curves (Chapman-Richards parameters at 1 degree, fitted to ESA CCI Biomass and to
+# the Saatchi woody biomass map with the approach of Xu et al. 2026) in ./data_inputs/raster/CCIBM and SBM.
+# Not yet published; available from Y. Xu on request.
 # https://www.nature.com/articles/s41586-025-09870-7
-# https://zenodo.org/records/15869647
+
+# Potential natural vegetation (Ramankutty & Foley 1999, Global Biogeochemical Cycles 13, 997-1027), 5 arc-minute
+# NetCDF, in ./data_inputs/raster/potveg_nc/vegtype_5min.nc
 
 # Robinson et al. 2025 tifs are saved in ./data_inputs/raster/Robinson et al. 2025
 # https://www.nature.com/articles/s41558-025-02355-5

@@ -47,7 +47,7 @@
 #   ./figures/ssp370_2050/delta_ci_0_100.csv
 #   ./figures/ssp370_2050/delta_ci_0_30.csv
 #   ./figures/ssp370_2050/supplementary_table_SOC_change_ssp370_2050.csv
-#   ./figures/ssp370_2050/supplementary_table_SOC_pct_reduction_ssp370_2050.csv
+#   ./figures/ssp370_2050/supplementary_table_SOC_pct_change_ssp370_2050.csv
 #   ./figures/ssp370_2050/soil_average_rates_50_ssp370_2050.png
 #   ./figures/ssp370_2050/soil_rates_diff_ssp370_2050_vs_contemporary.png
 #   ./figures/ssp370_2050/maps_ssp370_2050_and_difference.png
@@ -56,15 +56,15 @@
 # KEY DESIGN NOTES
 # ----------------
 #   Four land-use scenarios are evaluated:
-#     crop_aban       — current abandoned cropland (Potapov et al.)
-#     crop_sparing    — cropland sparing (Beyer et al.)
+#     crop_aban       — current abandoned cropland (generated for this study)
+#     crop_sparing    — cropland sparing (Folberth et al. 2020)
 #     crop_relocation — cropland relocation (Beyer et al.)
 #     pasture_sparing — pasture sparing hotspots (Hayek et al.)
 #   A combined "both_sparing" scenario sums crop and pasture sparing.
 #
 #   Aboveground carbon is estimated from three products (contemporary only):
-#     CCI-BM  — Chapman-Richards curves from Cook-Patton et al.
-#     SBM     — Chapman-Richards curves from Spawn et al.
+#     CCI-BM  — Chapman-Richards curves fitted to ESA CCI Biomass (approach of Xu et al. 2026)
+#     SBM     — Chapman-Richards curves fitted to the Saatchi woody biomass map (same approach)
 #     Robinson 2025 — Chapman-Richards curves with delta-method SEs
 #   The CCI-BM and SBM estimates are gap-filled at low tree cover using
 #   treecover-scaled nearest-neighbour propagation and kNN regression.
@@ -120,6 +120,9 @@ dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 # redo_rasts — set TRUE to force reprocessing of all cached rasters.
 
 agg_fact <- 10
+
+# Posterior draws mapped by 05: every 40th of 03's n_chains x n_iter / n_thin (6 x 1000)
+b_samp <- seq(1, 6 * 50000 / 50, by = 40)
 
 redo_rasts <- FALSE
 
@@ -307,7 +310,7 @@ prep_for_map_diff <- function(x, y = file.path(stock_map_dir, "stock_map_adj_ini
 # SECTION 3 — ABOVEGROUND CARBON ESTIMATES
 # =============================================================================
 # Applies Chapman-Richards growth curves at each time horizon using three
-# literature products: CCI-BM (Cook-Patton et al.), SBM (Spawn et al.), and
+# products: CCI-BM and SBM (curves fitted with the approach of Xu et al. 2026), and
 # Robinson et al. 2025.  Estimates are gap-filled at low tree cover via
 # treecover-scaled nearest-neighbour propagation followed by kNN regression.
 
@@ -427,7 +430,7 @@ cci_100 <- terra::lapp(x = c(cci_max, cci_tau, cci_c), fun = agc_100)
 cci_200 <- terra::lapp(x = c(cci_max, cci_tau, cci_c), fun = agc_200)
 
 
-# SBM (Spawn et al.) — identical Chapman-Richards setup
+# SBM (Saatchi woody biomass) — identical Chapman-Richards setup
 sbm_max <- "./data_inputs/raster/SBM/SBM_max_1deg_tha.tif" %>%
   rast()
 sbm_tau <- "./data_inputs/raster/SBM/SBM_tau_1deg.tif" %>%
@@ -653,7 +656,7 @@ for (nm in names(sbm_filled)) {
 # Download 19 Bioclim layers at 10' resolution (cached to disk after first run)
 wc <- worldclim_global(var = "bio", res = 10, path = "./data_inputs/worldclim")
 
-# Subset to temperature, precipitation, and their seasonality indices (bio1, bio4, bio12, bio15)
+# All 19 layers are used for the kNN gap-fill; vars4 is an unused four-layer subset (bio1, bio4, bio12, bio15)
 vars4 <- c("wc2.1_10m_bio_1",
            "wc2.1_10m_bio_4",
            "wc2.1_10m_bio_12",
@@ -769,20 +772,19 @@ rm(list = names(sbm_filled_knn))
 # =============================================================================
 # GAP-FILL COVERAGE SUMMARY
 # =============================================================================
-# Reports the percentage of pixels with >10% agricultural cover (cropland +
-# pasture combined, HYDE 2010) whose AGC value was supplied by the kNN
-# gap-fill step.  Reported separately for CCI-BM and SBM since their NA
-# patterns differ.
+# Reports the percentage of global agricultural area (cropland + pasture,
+# HYDE 2010, weighted by fractional cover) whose AGC value was supplied by
+# gap-filling (treecover scaling and kNN together). Reported separately for
+# CCI-BM and SBM since their NA patterns differ.
 #
-# The kNN gap-fill fills pixels that are NA in the original CR parameter
+# Both gap-fill steps fill pixels that are NA in the original CR parameter
 # rasters (cci_max / sbm_max), so is.na() on those rasters identifies exactly
-# the pixels that were kNN-filled (as opposed to the earlier treecover-scaling
-# step, which is not counted here).
+# the gap-filled pixels.
 
 # Reconstruct the NA mask from the original CR parameter rasters.
 # These are still in memory and have not been overwritten.
-cci_knn_mask <- is.na(cci_max)   # TRUE = pixel was kNN gap-filled for CCI-BM
-sbm_knn_mask <- is.na(sbm_max)   # TRUE = pixel was kNN gap-filled for SBM
+cci_gap_mask <- is.na(cci_max)   # TRUE = pixel was gap-filled for CCI-BM
+sbm_gap_mask <- is.na(sbm_max)   # TRUE = pixel was gap-filled for SBM
 
 # Load HYDE agricultural fraction rasters and resample to the cci_max grid
 ag_crop_r <- rast("./data_inputs/raster/cropland_frac_2010_HYDE.tif") %>%
@@ -795,19 +797,19 @@ ag_total_r <- ag_crop_r + ag_past_r
 area_cci <- cellSize(cci_max, unit = "ha")
 
 # Area-weighted percentage — share of total agricultural area (crop + pasture,
-# weighted by fractional cover × cell area) that falls on kNN gap-filled pixels.
-pct_area_filled <- function(knn_mask, ag_frac, area) {
+# weighted by fractional cover × cell area) that falls on gap-filled pixels.
+pct_area_filled <- function(gap_mask, ag_frac, area) {
   total_ag_area  <- sum(values(ag_frac * area),              na.rm = TRUE)
-  filled_ag_area <- sum(values(ifel(knn_mask, ag_frac * area, 0)), na.rm = TRUE)
+  filled_ag_area <- sum(values(ifel(gap_mask, ag_frac * area, 0)), na.rm = TRUE)
   round(100 * filled_ag_area / total_ag_area, 2)
 }
 
-cci_pct_area <- pct_area_filled(cci_knn_mask, ag_total_r, area_cci)
-sbm_pct_area <- pct_area_filled(sbm_knn_mask, ag_total_r, area_cci)
+cci_pct_area <- pct_area_filled(cci_gap_mask, ag_total_r, area_cci)
+sbm_pct_area <- pct_area_filled(sbm_gap_mask, ag_total_r, area_cci)
 
 gap_fill_summary <- tibble(
   product                = c("CCI-BM", "SBM", "Average"),
-  pct_ag_area_knn_filled = c(
+  pct_ag_area_gap_filled = c(
     cci_pct_area, sbm_pct_area,
     round(mean(c(cci_pct_area, sbm_pct_area)), 2)
   )
@@ -815,11 +817,11 @@ gap_fill_summary <- tibble(
 
 write.csv(
   gap_fill_summary,
-  file.path(figures_dir, "agc_knn_gap_fill_coverage.csv"),
+  file.path(figures_dir, "agc_gap_fill_coverage.csv"),
   row.names = FALSE
 )
 message("Gap-fill coverage table written to ",
-        file.path(figures_dir, "agc_knn_gap_fill_coverage.csv"))
+        file.path(figures_dir, "agc_gap_fill_coverage.csv"))
 
 
 # Robinson et al. 2025 Chapman-Richards curves with delta-method standard errors
@@ -1275,7 +1277,8 @@ out_df_0_30 <- tibble(age = c(5,15,30,50,100,200),
 # Specify folders to access
 sample_dirs <- list.dirs(uncertainty_dir, recursive = FALSE) %>%
   keep(~ grepl("stock_map", .)) %>%
-  keep(~ as.numeric(gsub(paste0(uncertainty_dir, "/stock_map_"), "", .)) %in% seq(1, 3000, by = 10)) # This is the particular iterations used (thinned by 10 across all chains). Would need to update under alternate number of samples!!!!!
+  keep(~ as.numeric(gsub(paste0(uncertainty_dir, "/stock_map_"), "", .)) %in% b_samp)
+stopifnot(length(sample_dirs) == length(b_samp))   # every draw written by 05
 
 # scenarios: fraction rasters resampled to the uncertainty grid
 scenarios <- list(
@@ -1396,7 +1399,8 @@ compute_delta_ci_both <- function(sample_dirs) {
   }
   
   list(ci_0_100 = summarise_ci("delta_100"),
-       ci_0_30  = summarise_ci("delta_30"))
+       ci_0_30  = summarise_ci("delta_30"),
+       raw      = raw)
 }
 
 # Compute credible intervals for both depth ranges in a single pass
@@ -1425,12 +1429,6 @@ write.csv(ci_wide_0_30, file.path(figures_dir, "delta_ci_0_30.csv"), row.names =
 
 build_supp_table <- function(ci_wide, depth_label) {
   ci_wide %>%
-    # create both_sparing columns by summing the two scenarios
-    mutate(
-      both_sparing_lower = crop_sparing_lower + pasture_sparing_lower,
-      both_sparing_median = crop_sparing_median + pasture_sparing_median,
-      both_sparing_upper = crop_sparing_upper + pasture_sparing_upper
-    ) %>%
     # Want a per hectare per year column for maximum too.
     mutate(both_sparing_median_per_ha = both_sparing_median/0.617/age,
            both_sparing_lower_per_ha = both_sparing_lower/0.617/age,
@@ -1619,8 +1617,8 @@ alt_make_panel <- function(dat) {
     # Soil carbon ribbons & line
     geom_ribbon(aes(ymin = lower, ymax = upper), fill = soil_col, alpha = 0.2) +
     geom_ribbon(aes(ymin = lo50, ymax = hi50 ), fill = soil_col, alpha = 0.2) +
-    geom_line( aes(y = median), color = soil_col, size = 1) +
-    geom_point( aes(y = median), color = soil_col) +
+    geom_line( aes(y = median), color = soil_col, linewidth = 0.6) +
+    geom_point( aes(y = median), color = soil_col, size = 0.9) +
     
     # --- NEW: Aboveground ribbon ---
     geom_ribbon(aes(ymin = agc_lower, ymax = agc_upper),
@@ -1628,8 +1626,8 @@ alt_make_panel <- function(dat) {
     
     # AGC mean line & points
     geom_line( aes(y = agc_mean), color = agc_col,
-               linetype = "dashed", size = 1) +
-    geom_point( aes(y = agc_mean), color = agc_col) +
+               linetype = "dashed", linewidth = 0.6) +
+    geom_point( aes(y = agc_mean), color = agc_col, size = 0.9) +
     
     labs(
       x = "Years since restoration",
@@ -1639,11 +1637,11 @@ alt_make_panel <- function(dat) {
         "Carbon change (PgC)" else NULL,
       title = scen
     ) +
-    theme_classic(base_size = 10) +
+    theme_classic(base_size = 7) +
     theme(
-      plot.title = element_text(face = "italic", hjust = 0.5, size = 10),
-      axis.title = element_text(size = 10),
-      axis.text = element_text(size = 7)
+      plot.title = element_text(face = "italic", hjust = 0.5, size = 7),
+      axis.title = element_text(size = 7),
+      axis.text = element_text(size = 6)
     )
 }
 
@@ -1659,8 +1657,8 @@ alt_panels <- df_plot %>%
 tag_theme <- theme(
   plot.tag.position = c(0.02, 0.98), # x,y in npc
   plot.tag = element_text(
-    face = "plain",
-    size = 12,
+    face = "bold",
+    size = 8,
   )
 )
 
@@ -1743,7 +1741,7 @@ alt_p1a <- alt_p1 +
   geom_segment(
     x = 2, xend = 48, y = 28, yend = 28,
     color = soil_col,
-    size = 1,
+    linewidth = 0.6,
     inherit.aes = FALSE
   ) +
   annotate(
@@ -1751,7 +1749,7 @@ alt_p1a <- alt_p1 +
     x = 52, y = 28,
     label = "SOC",
     hjust = 0,
-    size = 2.75
+    size = 2.1
   ) +
   
   # Aboveground carbon: dashed line
@@ -1759,7 +1757,7 @@ alt_p1a <- alt_p1 +
     x = 2, xend = 48, y = 24, yend = 24,
     color = agc_col,
     linetype = 2,
-    size = 1,
+    linewidth = 0.6,
     inherit.aes = FALSE
   ) +
   annotate(
@@ -1767,7 +1765,7 @@ alt_p1a <- alt_p1 +
     x = 52, y = 24,
     label = "AGC",
     hjust = 0,
-    size = 2.75
+    size = 2.1
   )
 
 # Add little inset maps
@@ -1829,9 +1827,9 @@ alt_combined <- alt_p1a_with_inset + alt_p2_with_inset + alt_p3_with_inset + alt
 
 for (dev_type in c("png", "pdf")) {
   if (dev_type == "png")
-    png(file.path(figures_dir, "five scenario no map_mean_ci_agc.png"), width = 6.5, height = 5, unit = "in", res = 440)
+    png(file.path(figures_dir, "five scenario no map_mean_ci_agc.png"), width = 120, height = 92, unit = "mm", res = 600)   # Nature 1.5 column
   else
-    pdf(file.path(figures_dir, "five scenario no map_mean_ci_agc.pdf"), width = 6.5, height = 5)
+    cairo_pdf(file.path(figures_dir, "five scenario no map_mean_ci_agc.pdf"), width = 120 / 25.4, height = 92 / 25.4)
   print(alt_combined)
   dev.off()
 }
@@ -1930,7 +1928,7 @@ ggplot(df, aes(x = percent_loss, fill = lu_class)) +
   theme_minimal()
 
 
-loss_both_100 <- mean(c(loss_crop100, loss_past100), na.rm = T)
+loss_both_100 <- sum(c(loss_crop100, loss_past100), na.rm = T)
 
 
 # Convert to dataframe (include coordinates)
@@ -1939,16 +1937,17 @@ colnames(r_df)[3] <- "value" # Rename value column
 colnames(r_df)[4] <- "lu_frac" # Rename value column
 
 r_df <- r_df %>% 
-  mutate(lu_class = ifelse(lu_frac <= 0.1, "≤10%", ">10%"))
+  mutate(lu_class = ifelse(lu_frac <= 0.1, "≤10%", ">10%"),
+         value = pmin(value, 100)) # values above 100 Mg C/ha shown at 100
 
 
 
 
 
 hist_plot <- ggplot(r_df, aes(x = value, fill = lu_class)) +
-  geom_histogram(position = "stack", bins = 20, size = 0.1) +
+  geom_histogram(position = "stack", binwidth = 10, center = 0, size = 0.1) +
   scale_fill_manual(values = c("≤10%" = "gray60", ">10%" = "firebrick")) +
-  labs(x = "SOC loss (% of baseline)", y = NULL, fill = NULL) +
+  labs(x = expression("SOC loss (Mg C " * ha^-1 * ")"), y = NULL, fill = NULL) +
   theme_minimal(base_size = 8) +
   theme(
     axis.text.y=element_blank(),
@@ -2025,8 +2024,8 @@ for (dev_type in c("png", "pdf")) {
           ) +
           annotation_custom(
             grob = legend_grob,
-            xmin = -145, xmax = -105,
-            ymin = -30, ymax = 10
+            xmin = -140, xmax = -95,
+            ymin = -25, ymax = 15
           ))
   dev.off()
 }
@@ -2038,7 +2037,6 @@ for (dev_type in c("png", "pdf")) {
 
 
 
-b_samp <- seq(1, 3000, by = 10)
 
 # Set up vectors to recieve the estimates
 global_stock <- c()
@@ -2224,7 +2222,7 @@ p_ratio_map <- ggplot(ratio_df, aes(x = x, y = y, fill = ratio)) +
 
 # SOC change at year 50 relative to initial stocks, for cropland and pasture transitions
 soil_crop <- prep_for_map_diff(file.path(stock_map_dir, "stock_map_adj_50_years_CFN_0_100.tif"))
-soil_past <- prep_for_map_diff(file.path(stock_map_dir, "stock_map_adj_50_years_PFN_0_100.tif"))
+soil_past <- prep_for_map_diff(file.path(stock_map_dir, "stock_map_adj_50_years_PFN_0_100.tif"), file.path(stock_map_dir, "stock_map_adj_init_pasture_0_100.tif"))
 
 # rename the soil column
 crop_df <- soil_crop %>% rename(crop_soil_diff = value)
@@ -2296,7 +2294,7 @@ years <- 50
 # all of the Monte Carlo sample dirs
 sample_dirs <- list.dirs(uncertainty_dir, recursive = FALSE) %>%
   keep(~ grepl("stock_map_", .)) %>%
-  keep(~ as.numeric(sub(".*stock_map_","",.)) %in% seq(1,3000,by=10))
+  keep(~ as.numeric(sub(".*stock_map_","",.)) %in% b_samp)
 
 # ————————————————————————————————————————————————————————————————
 # LOAD ECOREGION GROUPS & MAKE MASKS
@@ -2438,10 +2436,10 @@ open_global <- resample(
 
 
 crop_frac_100 <- resample(crop_frac, 
-                          rast(file.path(uncertainty_dir, "stock_map_2991", "stock_map_adj_50_years_CON_0_100.tif")),
+                          rast(file.path(uncertainty_dir, paste0("stock_map_", b_samp[1]), "stock_map_adj_50_years_CON_0_100.tif")),
                           method = "bilinear")
 past_frac_100 <- resample(past_frac, 
-                          rast(file.path(uncertainty_dir, "stock_map_2991", "stock_map_adj_50_years_CON_0_100.tif")),
+                          rast(file.path(uncertainty_dir, paste0("stock_map_", b_samp[1]), "stock_map_adj_50_years_CON_0_100.tif")),
                           method = "bilinear")
 soil_rates <- map_dfr(groups, function(gr) {
   eco <- str_split(gr, "_")[[1]][2] # "Forest" or "Open"
@@ -2963,6 +2961,8 @@ soil_rates_maximum_weighted_global <- tibble::tibble(
             quantile(soc_draws$past_max, 0.975, na.rm=TRUE),
             quantile(soc_draws$soc_max, 0.975, na.rm=TRUE))
 )
+write.csv(soil_rates_maximum_weighted_global,
+          file.path(figures_dir, "soc_rates_after_cropland_pasture_50yr.csv"), row.names = FALSE)
 
 # ---------------- AGC global ----------------
 agc_rate <- (cci_50 + sbm_50) / 2 / years
@@ -3998,7 +3998,8 @@ tot_err_centered <- agc_join %>%
 soc_order <- c("SOC", "SOC after cropland", "SOC after pasture")
 
 soc_rows_centered <- soc_rows_ext %>%
-  dplyr::filter(mode != "biome-wide") %>%
+  dplyr::filter(mode != "biome-wide",
+                !fill_group %in% c("SOC after cropland", "SOC after pasture")) %>%
   dplyr::mutate(fill_group = factor(fill_group, levels = soc_order)) %>%
   dplyr::group_by(climate_zone, ecosystem_type) %>%
   dplyr::arrange(fill_group, .by_group = TRUE) %>%
@@ -4124,8 +4125,8 @@ p_sanderman_map <- ggplot(r_df, aes(x = x, y = y, fill = value)) +
   ) +
   annotation_custom(
     grob = legend_grob,
-    xmin = -145, xmax = -105,
-    ymin = -30, ymax = 10
+    xmin = -140, xmax = -95,
+    ymin = -25, ymax = 15
   ) +
   geom_sf(data = limitless_world, inherit.aes = FALSE, fill = 'NA', color = 'grey', linewidth = 0.1)
 
@@ -4353,29 +4354,75 @@ for (dev_type in c("png", "pdf")) {
 
 
 
-# 4-panel composite: restoration-areas-only stacked bars (no biome-wide)
+# 4-panel composite: restoration-areas-only stacked bars (no biome-wide), sized for a 1.5-column figure
+# (120 x 166 mm, text 5-8 pt). The histogram inset and the map legends are rebuilt at this size.
+hist_small <- ggplot(hist_plot$data, aes(x = value, fill = lu_class)) +
+  geom_histogram(position = "stack", binwidth = 10, center = 0) +
+  scale_fill_manual(values = c("≤10%" = "gray60", ">10%" = "firebrick")) +
+  scale_x_continuous(breaks = seq(-25, 100, 25)) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  coord_cartesian(xlim = c(-50, 100)) +
+  labs(x = expression("SOC loss (Mg C " * ha^-1 * ")"), y = NULL) +
+  hist_plot$theme +
+  theme(axis.title = element_text(size = 5), axis.title.x = element_text(margin = margin(t = 1)),
+        axis.text = element_text(size = 5), axis.text.x = element_text(margin = margin(t = 1)),
+        axis.line.x = element_line(colour = "gray30", linewidth = 0.2),
+        axis.ticks.x = element_line(colour = "gray30", linewidth = 0.2),
+        axis.ticks.length.x = unit(0.6, "mm"), legend.position = "none")
+legend_small <- get_legend(legend_plot +
+  theme(legend.title = element_text(size = 5, margin = margin(b = 1)), legend.text = element_text(size = 5),
+        legend.key.size = unit(1.6, "mm")))
+
+# maps fill their panels; the inset may extend past the map extent
+no_pad <- function(p) p + coord_sf(expand = FALSE, clip = "off")
+p_sanderman_small <- p_sanderman_map
+p_sanderman_small$layers <- p_sanderman_small$layers[!sapply(p_sanderman_small$layers, function(l) inherits(l$geom, "GeomCustomAnn"))]
+p_sanderman_small <- p_sanderman_small +
+  annotation_custom(grob = ggplotGrob(hist_small), xmin = -180, xmax = -75, ymin = -68, ymax = 24) +
+  annotation_custom(grob = legend_small, xmin = -133, xmax = -88, ymin = -31, ymax = 5)
+
+# map legend: two-line title (drawn as two labels; atop() leaves a wide gap at this size) above the colour bar,
+# both left-aligned
+map_legend <- function(p, l1, l2) {
+  bar <- get_legend(p + labs(fill = NULL) +
+    guides(fill = guide_colorbar(barwidth = unit(4, "mm"), barheight = unit(16.5, "mm"), label.hjust = 0)) +
+    theme(legend.position = "right", legend.justification = c(0, 0.5), legend.margin = margin(0, 0, 0, 0),
+          legend.box.margin = margin(0, 0, 0, 0), legend.title = element_blank(),
+          legend.text = element_text(size = 6, hjust = 0, margin = margin(l = 2.5))))
+  bar <- gtable::gtable_add_cols(bar, unit(1, "null"))
+  ttl <- ggdraw() + draw_label(l1, x = 0, y = 0.76, hjust = 0, size = 7) + draw_label(l2, x = 0, y = 0.24, hjust = 0, size = 7)
+  plot_grid(NULL, ttl, NULL, bar, NULL, ncol = 1, rel_heights = c(0.12, 0.15, 0.05, 0.46, 0.22))
+}
+map_panel <- function(p, l1, l2) {
+  plot_grid(no_pad(p) + theme(plot.margin = unit(c(0, 0, 0, 0), "pt"), legend.position = "none"),
+            map_legend(p, l1, l2), ncol = 2, rel_widths = c(1, 0.2))
+}
+bars_small <- p_stacked_clean_without_biome_wide_bars +
+  theme(text = element_text(size = 7), axis.text = element_text(size = 6, colour = "black"), axis.text.x = element_text(size = 6),
+        axis.title.y = element_text(size = 7, margin = margin(r = 5)),
+        strip.text = element_text(size = 7, face = "bold", margin = margin(0.8, 0, 0.8, 0, "mm")),
+        legend.text = element_text(size = 6), legend.key.width = unit(2.5, "mm"), legend.key.size = unit(2.5, "mm"))
+
 final_fig <- plot_grid(
-  panelsoc_rate,
-  p_stacked_clean_without_biome_wide_bars,
-  panelratio_map,
-  panelsanderman,
-  nrow = 4, # three across
-  rel_heights = c(1, 1, 1), # equal map‐widths
+  map_panel(soil_average_rates_50, "SOC rate", expression("(Mg C " * ha^-1 * yr^-1 * ")")),
+  bars_small,
+  map_panel(p_ratio_map, "Accumulation", "rate ratio (50 yr)"),
+  map_panel(p_sanderman_small, "SOC loss", expression("(Mg C " * ha^-1 * ")")),
+  nrow = 4,
   align = "h",
   axis = "l",
-  labels = c("A", "B", "C", "D"), # add labels
-  label_size = 16, # pick the size
-  #label_fontface = "bold",
-  label_x = c(0, 0, 0), # left‐align each label
-  label_y = c(1, 1, 1) # top‐align each label
+  labels = c("A", "B", "C", "D"),
+  label_size = 8,
+  label_x = 0,
+  label_y = 1
 )
 
 # And draw it
 for (dev_type in c("png", "pdf")) {
   if (dev_type == "png")
-    png(file.path(figures_dir, "figure 5_new_four_panel_without_bione_wide_bars.png"), width = 8.5, height = 11.75, unit = "in", res = 440)
+    png(file.path(figures_dir, "figure 5_new_four_panel_without_bione_wide_bars.png"), width = 120, height = 166, units = "mm", res = 600)
   else
-    pdf(file.path(figures_dir, "figure 5_new_four_panel_without_bione_wide_bars.pdf"), width = 8.5, height = 11.75)
+    cairo_pdf(file.path(figures_dir, "figure 5_new_four_panel_without_bione_wide_bars.pdf"), width = 120 / 25.4, height = 166 / 25.4)
   print(final_fig)
   dev.off()
 }
@@ -4403,7 +4450,7 @@ dir.create(figures_dir_fut, recursive = TRUE, showWarnings = FALSE)
 # Future sample directories (same thinning as contemporary)
 sample_dirs_fut <- list.dirs(uncertainty_dir_fut, recursive = FALSE) %>%
   keep(~ grepl("stock_map_", .)) %>%
-  keep(~ as.numeric(sub(".*stock_map_", "", .)) %in% seq(1, 3000, by = 10))
+  keep(~ as.numeric(sub(".*stock_map_", "", .)) %in% b_samp)
 
 # Raster cache must be cleared between contemporary and future runs so that
 # get_rast() and get_masks() do not serve stale contemporary rasters
@@ -4597,7 +4644,7 @@ for (dev_type in c("png", "pdf")) {
   if (dev_type == "png")
     png(file.path(figures_dir_fut, "maps_ssp370_2050_and_difference.png"), width = 8.5, height = 8, unit = "in", res = 440)
   else
-    pdf(file.path(figures_dir_fut, "maps_ssp370_2050_and_difference.pdf"), width = 8.5, height = 8)
+    cairo_pdf(file.path(figures_dir_fut, "maps_ssp370_2050_and_difference.pdf"), width = 8.5, height = 8)
   print(p_map_composite)
   dev.off()
 }
@@ -4725,68 +4772,40 @@ for (dev_type in c("png", "pdf")) {
   dev.off()
 }
 
-# ── Supplementary table: percent reduction in SOC potential ────────────────
-# For each scenario × age × depth, reports:
-#   contemporary estimate, ssp370_2050 estimate, and % reduction
-#   (contemporary − future) / contemporary × 100, with 95 % CIs propagated
-#   by applying the ratio to the contemporary credible bounds.
+# ── Supplementary table: percent change in SOC potential ───────────────────
+# For each scenario × age × depth, reports the contemporary and ssp370_2050
+# estimates and the % change (future − contemporary) / contemporary × 100,
+# computed per posterior draw (paired) and summarised as median [95% CI].
+# Both climates are summed over the same cells: those where the CMIP6 maps
+# have values (contemporary deltas recomputed with the other weights zeroed).
+.na_fut <- Reduce(`|`, lapply(c("crop", "pasture"), function(lu)
+  is.na(values(rast(file.path(sample_dirs_fut[1], sprintf("stock_map_adj_init_%s_0_100.tif", lu))))[, 1])))
+.scenarios_all <- scenarios
+for (.scn in names(scenarios)) scenarios[[.scn]]$weight_vec[.na_fut] <- 0
+raw_con_common <- compute_delta_ci_both(sample_dirs)$raw
+scenarios <- .scenarios_all
+rm(.scn, .scenarios_all)
 
-build_pct_reduction_table <- function(ci_con, ci_fut, depth_label) {
-  # Pull median and CI columns for each scenario from both ci_wide objects
-  scenarios_vec <- c("crop_aban", "crop_sparing", "crop_relocation",
-                     "pasture_sparing", "both_sparing")
-  
-  map_dfr(scenarios_vec, function(scn) {
-    med_con   <- ci_con[[paste0(scn, "_median")]]
-    lower_con <- ci_con[[paste0(scn, "_lower")]]
-    upper_con <- ci_con[[paste0(scn, "_upper")]]
-    med_fut   <- ci_fut[[paste0(scn, "_median")]]
-    lower_fut <- ci_fut[[paste0(scn, "_lower")]]
-    upper_fut <- ci_fut[[paste0(scn, "_upper")]]
-    
-    pct_med   <- 100 * (med_con   - med_fut)   / abs(med_con)
-    pct_lower <- 100 * (lower_con - upper_fut) / abs(lower_con)  # conservative CI
-    pct_upper <- 100 * (upper_con - lower_fut) / abs(upper_con)  # conservative CI
-    
-    tibble(
-      depth_interval   = depth_label,
-      age              = ci_con$age,
-      scenario         = scn,
-      contemporary     = sprintf("%0.1f [%0.1f, %0.1f]",
-                                 med_con, lower_con, upper_con),
-      ssp370_2050      = sprintf("%0.1f [%0.1f, %0.1f]",
-                                 med_fut, lower_fut, upper_fut),
-      pct_reduction    = sprintf("%0.1f [%0.1f, %0.1f]",
-                                 pct_med, pct_lower, pct_upper)
-    )
-  })
+build_pct_change_table <- function(raw_con, raw_fut, col, depth_label) {
+  fmt <- function(x) sprintf("%0.1f [%0.1f, %0.1f]", median(x), quantile(x, 0.025), quantile(x, 0.975))
+  inner_join(raw_con, raw_fut, by = c("sample", "age", "scenario"), suffix = c("_con", "_fut")) %>%
+    mutate(con = .data[[paste0(col, "_con")]], fut = .data[[paste0(col, "_fut")]]) %>%
+    group_by(age, scenario) %>%
+    summarize(depth_interval = depth_label,
+              contemporary   = fmt(con),
+              ssp370_2050    = fmt(fut),
+              pct_change     = fmt(100 * (fut - con) / con),
+              .groups = "drop") %>%
+    relocate(depth_interval)
 }
 
-# Add both_sparing to each ci_wide before passing
-add_both_sparing <- function(ci_wide) {
-  ci_wide %>%
-    mutate(
-      both_sparing_lower  = crop_sparing_lower  + pasture_sparing_lower,
-      both_sparing_median = crop_sparing_median + pasture_sparing_median,
-      both_sparing_upper  = crop_sparing_upper  + pasture_sparing_upper
-    )
-}
-
-ci_con_both <- add_both_sparing(ci_wide_0_100)
-ci_fut_both <- add_both_sparing(ci_wide_0_100_fut)
-
-pct_table_100 <- build_pct_reduction_table(ci_con_both, ci_fut_both, "0–100 cm")
-
-ci_con_both30 <- add_both_sparing(ci_wide_0_30)
-ci_fut_both30 <- add_both_sparing(ci_wide_0_30_fut)
-
-pct_table_30  <- build_pct_reduction_table(ci_con_both30, ci_fut_both30, "0–30 cm")
-
-pct_table <- bind_rows(pct_table_100, pct_table_30)
+pct_table <- bind_rows(
+  build_pct_change_table(raw_con_common, ci_results_fut$raw, "delta_100", "0–100 cm"),
+  build_pct_change_table(raw_con_common, ci_results_fut$raw, "delta_30",  "0–30 cm"))
 
 write.csv(
   pct_table,
   file.path(figures_dir_fut,
-            "supplementary_table_SOC_pct_reduction_ssp370_2050.csv"),
+            "supplementary_table_SOC_pct_change_ssp370_2050.csv"),
   row.names = FALSE
 )
